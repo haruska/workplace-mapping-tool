@@ -377,3 +377,25 @@ it("writes and clears several tagged rows with one request each", async () => {
   ]);
   expect(clear.dataFilters).toHaveLength(2);
 });
+
+it("createsSpreadsheetWithHeaderRow", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(json({ spreadsheetId: "new-sheet", sheets: [{ properties: { sheetId: 42 } }] }));
+  const api = createHttpApi(async () => "token", { fetch });
+
+  await expect(api.createSpreadsheet("Workplace map", "Contacts", ["Name", "Email", "Phone"])).resolves.toEqual({
+    id: "new-sheet",
+    sheetId: 42,
+  });
+
+  const [url, init] = fetch.mock.calls[0];
+  const parsed = new URL(String(url));
+  expect(init?.method).toBe("POST");
+  expect(parsed.origin + parsed.pathname).toBe("https://sheets.googleapis.com/v4/spreadsheets");
+  const body = JSON.parse(String(init?.body));
+  expect(body.properties.title).toBe("Workplace map");
+  expect(body.sheets[0].properties.title).toBe("Contacts");
+  expect(body.sheets[0].data[0].rowData[0].values.map((cell: { userEnteredValue: { stringValue: string } }) => cell.userEnteredValue.stringValue))
+    .toEqual(["Name", "Email", "Phone"]);
+});

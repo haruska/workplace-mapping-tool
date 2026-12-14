@@ -1,29 +1,27 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { Legend } from "./Legend";
-import { graph, selectField, workspace } from "./test-fixtures";
+import { edge, graph, selectField, workspace } from "./test-fixtures";
 
 afterEach(cleanup);
 
 describe("Legend", () => {
-  test("legendShowsThisGraphsLineMeanings", () => {
+  test("shows this graph's used relationships and nothing when none are used", () => {
     const ws = workspace({
       graphs: [
         graph("g1", "First", { solid: "Knows", dashed: "Trusts", dotted: "Greets" }),
         graph("g2", "Second", { solid: "Reports to", dashed: "Mentors", dotted: "Reviews" }),
       ],
+      edges: [edge("e1", "g1", "n1", "n2", { style: "dashed" })],
     });
 
     const { unmount } = render(<Legend workspace={ws} graph={ws.graphs[0]} />);
-    expect(screen.getByText("Knows")).toBeTruthy();
     expect(screen.getByText("Trusts")).toBeTruthy();
-    expect(screen.getByText("Greets")).toBeTruthy();
-    expect(screen.queryByText("Reports to")).toBeNull();
+    expect(screen.queryByText("Knows")).toBeNull();
     unmount();
 
-    render(<Legend workspace={ws} graph={ws.graphs[1]} />);
-    expect(screen.getByText("Reports to")).toBeTruthy();
-    expect(screen.queryByText("Knows")).toBeNull();
+    const { container } = render(<Legend workspace={ws} graph={ws.graphs[1]} />);
+    expect(container.textContent).toBe("");
   });
 
   test("shows color and shape meanings for its own graph settings", () => {

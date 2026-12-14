@@ -43,10 +43,10 @@ async function open() {
 }
 
 function paste(text: string) {
-  fireEvent.change(screen.getByLabelText("Paste cells from Google Sheets or Excel"), {
+  fireEvent.change(screen.getByLabelText(/Cells from Google Sheets or Excel/), {
     target: { value: text },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Use pasted data" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use pasted cells" }));
 }
 
 describe("ImportDialog", () => {
@@ -105,6 +105,17 @@ describe("ImportDialog", () => {
     ).toBe("text");
   });
 
+  test("reports success as a status, not an alert, when no handler takes it", async () => {
+    await open();
+    paste(["Name,Email", "New Person,new@example.test"].join("\n"));
+    await screen.findByText("People created: 1");
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toMatch(/1 person created/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("a revoked permission is reported as not applied and keeps the input", async () => {
     const { api, store } = await open();
 
@@ -118,7 +129,7 @@ describe("ImportDialog", () => {
     expect(alert.textContent).toMatch(/read-only/);
     expect(
       (screen.getByLabelText(
-        "Paste cells from Google Sheets or Excel",
+        /Cells from Google Sheets or Excel/,
       ) as HTMLTextAreaElement).value,
     ).toContain("New Person");
     expect(workspaceOf(store).people.map((person) => person.name)).not.toContain(
@@ -143,7 +154,7 @@ describe("ImportDialog", () => {
     expect(api.getGrid("workbook", 1)[1][column]).toBe("Changed in Sheets");
     expect(
       (screen.getByLabelText(
-        "Paste cells from Google Sheets or Excel",
+        /Cells from Google Sheets or Excel/,
       ) as HTMLTextAreaElement).value,
     ).toContain("Ada,New department");
   });
@@ -175,15 +186,15 @@ describe("ImportDialog", () => {
   });
 
   test("rendersMarkupLiterally in the preview", async () => {
-    const { view } = await open();
+    await open();
 
     paste(["Person,Date", "<b>Mallory</b>,2026-12-01"].join("\n"));
-    fireEvent.click(screen.getByLabelText("Logs"));
+    fireEvent.click(screen.getByLabelText("Conversations"));
 
     const error = await screen.findByText(
       "Row 2: person not found: <b>Mallory</b>",
     );
     expect(error.textContent).toBe("Row 2: person not found: <b>Mallory</b>");
-    expect(view.container.querySelector("b")).toBeNull();
+    expect(screen.getByRole("region", { name: "Import preview" }).querySelector("b")).toBeNull();
   });
 });

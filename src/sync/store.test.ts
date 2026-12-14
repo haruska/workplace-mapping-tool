@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { createStore } from "./store";
 import {
   alice,
-  bob,
   callsTo,
   configured,
   file,
@@ -240,21 +239,5 @@ it("a 20-row people import appends once and reloads once", async () => {
   expect(store.get().workspace?.people).toHaveLength(22);
   expect(callsTo(api, "append")).toBe(1);
   // One header read, the three-read reload, and one read confirming the new rows' tags.
-  expect(sheetsReads(api)).toBeLessThanOrEqual(5);
-});
-
-it("emptying a three-row trash adds at most two Sheets reads", async () => {
-  const api = workbook();
-  const ws = await configured(api);
-  const rows = [alice, bob, "00000000-0000-4000-8000-000000000003"].map(
-    (id) => ["Zoe", "", "", "", "", id, ws.people[0].id, "", "2026-12-09"],
-  );
-  await api.append(file, "WMT Logs", rows, "RAW");
-  const store = createStore(api, file);
-  await store.actions.reload();
-  api.calls.length = 0;
-  await store.actions.emptyTrash();
-  expect(store.get().saving).toBe("saved");
-  expect(store.get().workspace?.logs).toEqual([]);
   expect(sheetsReads(api)).toBeLessThanOrEqual(5);
 });

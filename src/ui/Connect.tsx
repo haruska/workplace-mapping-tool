@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GoogleApi, SheetInfo } from "../google/api";
 import { guessMapping } from "../model/mapping";
@@ -182,6 +183,7 @@ export function Connect({
         <div className="connect-empty">
           <p>This tab is empty. WMT can create a Contacts tab with Name, Email, and Phone.</p>
           <button type="button" className="primary" onClick={() => onSetup?.("create")}>
+            <Plus size={16} aria-hidden="true" />
             Create Contacts tab
           </button>
         </div>

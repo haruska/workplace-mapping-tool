@@ -39,7 +39,15 @@ export interface TagIdWrite {
   columns: (string | null)[][];
 }
 
+/** A new spreadsheet's ID and the sheet ID of its only tab. */
+export interface CreatedSpreadsheet {
+  id: string;
+  sheetId: number;
+}
+
 export interface GoogleApi {
+  /** Creates a native Google Sheet with one tab whose first row is `headers`. */
+  createSpreadsheet(title: string, sheetTitle: string, headers: string[]): Promise<CreatedSpreadsheet>;
   file(id: string): Promise<{ name: string; canEdit: boolean }>;
   changeMarker(id: string): Promise<string>;
   me(): Promise<{ displayName: string; email: string | null }>;

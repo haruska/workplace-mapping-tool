@@ -2,9 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   borderPoint,
   controlPoint,
-  dashArray,
   edgePath,
-  markers,
   midpoint,
   offsetFromHandle,
   type Point,
@@ -157,18 +155,3 @@ describe("edgePath", () => {
   });
 });
 
-describe("dashArray", () => {
-  test("maps styles to SVG dash patterns", () => {
-    expect(dashArray("solid")).toBeUndefined();
-    expect(dashArray("dashed")).toBe("8 6");
-    expect(dashArray("dotted")).toBe("2 4");
-  });
-});
-
-describe("markers", () => {
-  test("maps directions to arrow placement", () => {
-    expect(markers("directed")).toEqual({ start: false, end: true });
-    expect(markers("bidirected")).toEqual({ start: true, end: true });
-    expect(markers("undirected")).toEqual({ start: false, end: false });
-  });
-});

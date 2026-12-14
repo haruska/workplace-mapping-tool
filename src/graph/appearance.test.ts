@@ -1,17 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
-  ASSESSMENT_COLORS,
-  ASSESSMENT_LABELS,
   GROUP_COLOR,
   PALETTE,
   currentAssessment,
-  defaultOptionColor,
-  defaultOptionShape,
   legend,
   nodeAppearance,
-  textColor,
+  relationships,
 } from "./appearance";
 import {
+  edge,
   graph,
   group,
   log,
@@ -19,42 +16,6 @@ import {
   selectField,
   workspace,
 } from "./test-fixtures";
-
-describe("defaultOptionColor", () => {
-  test("walks the palette in order and wraps around", () => {
-    expect(defaultOptionColor(0)).toBe(PALETTE[0]);
-    expect(defaultOptionColor(9)).toBe(PALETTE[9]);
-    expect(defaultOptionColor(10)).toBe(PALETTE[0]);
-    expect(defaultOptionColor(12)).toBe(PALETTE[2]);
-  });
-});
-
-describe("assessment styling", () => {
-  test("names and colours every assessment level", () => {
-    expect(ASSESSMENT_LABELS).toEqual({
-      1: "Leader / OC",
-      2: "Supporter",
-      3: "Undecided",
-      4: "Leaning against",
-      5: "Opposed",
-    });
-    expect(ASSESSMENT_COLORS).toEqual({
-      1: "#1a9850",
-      2: "#91cf60",
-      3: "#fee08b",
-      4: "#fc8d59",
-      5: "#d73027",
-      none: "#bdbdbd",
-    });
-  });
-
-  test("defaultOptionShape walks the shapes and wraps around", () => {
-    expect(defaultOptionShape(0)).toBe("rectangle");
-    expect(defaultOptionShape(1)).toBe("ellipse");
-    expect(defaultOptionShape(2)).toBe("diamond");
-    expect(defaultOptionShape(3)).toBe("rectangle");
-  });
-});
 
 describe("currentAssessment", () => {
   test("picks the newest dated log, skipping newer logs without an assessment", () => {
@@ -177,32 +138,37 @@ describe("nodeAppearance", () => {
 });
 
 describe("legend", () => {
-  test("lists this graph's line meanings, including defaults", () => {
-    const ws = workspace({ graphs: [graph("g1", "Map")] });
-    const map = graph("g1", "Map", {
-      solid: "Knows",
-      dashed: "Trusts",
-      dotted: "",
+  test("lists only relationships used on this graph, by name", () => {
+    const map = graph("g1", "Map", { solid: "Knows", dashed: "", dotted: "Mentors" });
+    const ws = workspace({
+      graphs: [map, graph("g2", "Other")],
+      edges: [
+        edge("e1", "g1", "n1", "n2", { style: "dotted" }),
+        edge("e2", "g1", "n1", "n3", { style: "dashed" }),
+        edge("e3", "g1", "n2", "n3", { style: "solid", deleted: true }),
+        edge("e4", "g2", "n4", "n5", { style: "solid" }),
+      ],
     });
+    // An edge whose style has no name keeps a plain label.
     expect(legend(ws, map).lines).toEqual([
-      { style: "solid", label: "Knows" },
-      { style: "dashed", label: "Trusts" },
-      { style: "dotted", label: "Dotted" },
+      { style: "dashed", label: "Dashed line" },
+      { style: "dotted", label: "Mentors" },
     ]);
+    expect(legend(workspace({ graphs: [map] }), map).lines).toEqual([]);
   });
+});
 
-  test("lists the five assessment labels and no assessment", () => {
-    const ws = workspace({});
-    const { colors, shapes } = legend(ws, graph("g1", "Map", { colorBy: "assessment" }));
-    expect(colors).toEqual([
-      { label: "Leader / OC", color: "#1a9850" },
-      { label: "Supporter", color: "#91cf60" },
-      { label: "Undecided", color: "#fee08b" },
-      { label: "Leaning against", color: "#fc8d59" },
-      { label: "Opposed", color: "#d73027" },
-      { label: "No assessment", color: "#bdbdbd" },
+describe("relationships", () => {
+  test("a graph that never named any uses the defaults; otherwise blanks are unused", () => {
+    expect(relationships(graph("g1")).map((r) => r.name)).toEqual([
+      "Works with",
+      "Friends",
+      "Influences",
     ]);
-    expect(shapes).toEqual([]);
+    expect(relationships(graph("g1", "Map", { solid: "Knows", dotted: "Mentors" }))).toEqual([
+      { style: "solid", name: "Knows" },
+      { style: "dotted", name: "Mentors" },
+    ]);
   });
 
   test("lists a field's options with resolved colors and shapes", () => {
@@ -227,11 +193,3 @@ describe("legend", () => {
   });
 });
 
-describe("textColor", () => {
-  test("uses dark text on light colors and white text on dark colors", () => {
-    expect(textColor("#ffffff")).toBe("#000000");
-    expect(textColor("#fee08b")).toBe("#000000");
-    expect(textColor("#1a9850")).toBe("#ffffff");
-    expect(textColor("#d73027")).toBe("#ffffff");
-  });
-});

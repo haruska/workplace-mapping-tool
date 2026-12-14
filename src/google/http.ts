@@ -317,6 +317,33 @@ export function createHttpApi(getToken: TokenProvider, options: HttpApiOptions =
   }
 
   return {
+    async createSpreadsheet(title, sheetTitle, headers) {
+      const response = (await request(
+        "POST",
+        withQuery(SHEETS_API, { fields: "spreadsheetId,sheets.properties.sheetId" }),
+        {
+          properties: { title },
+          sheets: [
+            {
+              properties: { title: sheetTitle },
+              data: [
+                {
+                  startRow: 0,
+                  startColumn: 0,
+                  rowData: [{ values: headers.map((header) => ({ userEnteredValue: { stringValue: header } })) }],
+                },
+              ],
+            },
+          ],
+        },
+      )) as { spreadsheetId?: string; sheets?: Array<{ properties?: { sheetId?: number } }> };
+      const sheetId = response.sheets?.[0]?.properties?.sheetId;
+      if (!response.spreadsheetId || sheetId === undefined) {
+        throw new GoogleApiError(0, "Google did not return the new spreadsheet.");
+      }
+      return { id: response.spreadsheetId, sheetId };
+    },
+
     async file(id) {
       const response = (await request(
         "GET",

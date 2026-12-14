@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createAuth, ReauthRequiredError, type Auth, type AuthState } from "./auth";
+import { AUTH_STORAGE_KEY, createAuth, ReauthRequiredError, type Auth, type AuthState, type AuthStorage } from "./auth";
 import { createHttpApi } from "./http";
 
 interface TokenResponse {
@@ -54,7 +54,17 @@ function installGis(): void {
   });
 }
 
-function createFakeAuth() {
+function memoryStorage(): AuthStorage & { items: Map<string, string> } {
+  const items = new Map<string, string>();
+  return {
+    items,
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, value),
+    removeItem: (key) => void items.delete(key),
+  };
+}
+
+function createFakeAuth(storage: AuthStorage = memoryStorage()) {
   installGis();
   const timers: Array<{ callback: () => void; delay: number }> = [];
   const auth = createAuth("client-id", {
@@ -65,6 +75,7 @@ function createFakeAuth() {
       return timers.length;
     },
     cancelSchedule: () => {},
+    storage,
   });
   return { auth, timers };
 }
@@ -355,5 +366,50 @@ describe("createAuth", () => {
 
     expect(revoked).toEqual(["token-1"]);
     expect(states.map((state) => state.signedIn)).toEqual([false, true, false]);
+  });
+
+  it("keeps the session across a reload until the token expires", async () => {
+    const storage = memoryStorage();
+    const first = createFakeAuth(storage).auth;
+    nextResponse = { access_token: "token-1", expires_in: 3600 };
+    await first.signIn();
+
+    // A reload builds a new auth object from the same tab's storage.
+    const { auth: reloaded, timers } = createFakeAuth(storage);
+    const states = trackStates(reloaded);
+    expect(states[0]).toEqual({ signedIn: true, needsReauth: false, expiresAt: now + 3600_000 });
+    expect(await reloaded.getToken()).toBe("token-1");
+    expect(requests).toHaveLength(1);
+    expect(timers[0].delay).toBe(3600_000 - 5 * 60 * 1000);
+  });
+
+  it("asks to continue after a reload past expiry, then signs in with one request", async () => {
+    const storage = memoryStorage();
+    nextResponse = { access_token: "token-1", expires_in: 3600 };
+    await createFakeAuth(storage).auth.signIn();
+    now += 3600_000;
+
+    const { auth } = createFakeAuth(storage);
+    const states = trackStates(auth);
+    expect(states[0]).toMatchObject({ signedIn: false, needsReauth: true });
+    await expect(auth.getToken()).rejects.toBeInstanceOf(ReauthRequiredError);
+
+    nextResponse = { access_token: "token-2", expires_in: 3600 };
+    await auth.reauthorize();
+    expect(requests).toHaveLength(2);
+    expect(states.at(-1)).toMatchObject({ signedIn: true, needsReauth: false });
+    expect(JSON.parse(storage.items.get(AUTH_STORAGE_KEY)!)).toMatchObject({ token: "token-2" });
+  });
+
+  it("clears the stored session on sign out", async () => {
+    const storage = memoryStorage();
+    const { auth } = createFakeAuth(storage);
+    nextResponse = { access_token: "token-1", expires_in: 3600 };
+    await auth.signIn();
+    expect(storage.items.has(AUTH_STORAGE_KEY)).toBe(true);
+
+    auth.signOut();
+    expect(storage.items.has(AUTH_STORAGE_KEY)).toBe(false);
+    expect(trackStates(createFakeAuth(storage).auth)[0]).toMatchObject({ signedIn: false, needsReauth: false });
   });
 });

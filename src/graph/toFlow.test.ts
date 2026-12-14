@@ -108,7 +108,7 @@ describe("toFlow", () => {
     });
 
     const { nodes, edges } = toFlow(ws, "g1");
-    expect(nodes.map((item) => item.id)).toEqual(["n1"]);
+    expect(nodes.map((item) => item.id)).toEqual(["n1", "auto:p2"]);
     expect(edges).toEqual([]);
   });
 });

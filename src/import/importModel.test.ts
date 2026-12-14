@@ -3,7 +3,10 @@ import { graph, log, node, person, workspace } from "../graph/test-fixtures";
 import type { Field, Person, Workspace } from "../model/types";
 import type { ImportStep } from "../sync/store";
 import {
+  importGraph,
+  NEW_GRAPH_ID,
   planImport,
+  retargetGraph,
   suggestColumns,
   type ColumnTarget,
   type ImportKind,
@@ -353,5 +356,93 @@ describe("column suggestions", () => {
       { type: "field", name: "to" },
       { type: "ignore" },
     ]);
+  });
+});
+
+describe("connections: relationships", () => {
+  const people = () => [withIdentity("p1", "Ada Lovelace"), withIdentity("p2", "Grace Hopper")];
+  const edgeStyles = (plan: ReturnType<typeof planImport>) =>
+    plan.apply.flatMap((step) => (step.kind === "addEdge" ? [[step.style, step.direction]] : []));
+
+  test("maps relationship names to the graph's styles and warns on unknown names", () => {
+    const ws = mapped({
+      people: people(),
+      graphs: [graph("g1", "Map", { solid: "Knows", dashed: "", dotted: "Mentors" })],
+    });
+    const table = parseTable(
+      [
+        "From,To,Relationship,Direction",
+        "Ada Lovelace,Grace Hopper,mentors,One-way",
+        "Grace Hopper,Ada Lovelace,Rivals,Two-way",
+        "Ada Lovelace,Grace Hopper,,",
+      ].join("\n"),
+    );
+    const plan = planImport(ws, "edges", table, suggestColumns("edges", table.headers, ws), {
+      graphId: "g1",
+    });
+    expect(edgeStyles(plan)).toEqual([
+      ["dotted", "directed"],
+      ["solid", "bidirected"],
+      ["solid", "undirected"],
+    ]);
+    expect(plan.errors).toEqual([]);
+    expect(plan.warnings).toEqual([
+      { row: 3, message: 'unknown relationship "Rivals", imported as Knows' },
+    ]);
+  });
+
+  test("still accepts a legacy Style column", () => {
+    const ws = mapped({ people: people(), graphs: [graph("g1", "Map")] });
+    const table = parseTable("From,To,Style\nAda Lovelace,Grace Hopper,dotted\nGrace Hopper,Ada Lovelace,zigzag\n");
+    const plan = planImport(ws, "edges", table, suggestColumns("edges", table.headers, ws), {
+      graphId: "g1",
+    });
+    expect(edgeStyles(plan)).toEqual([["dotted", "undirected"]]);
+    expect(plan.errors).toEqual([{ row: 3, message: "invalid style: zigzag" }]);
+  });
+
+  test("with no graph, plans against a Workplace graph and retargets to the created one", () => {
+    const ws = mapped({ people: people(), graphs: [] });
+    const target = importGraph(ws, "");
+    expect(target).toMatchObject({ graphId: NEW_GRAPH_ID, creates: true });
+    const table = parseTable("From,To,Relationship\nAda Lovelace,Grace Hopper,Friends\n");
+    const plan = planImport(target.workspace, "edges", table, suggestColumns("edges", table.headers, ws), {
+      graphId: target.graphId,
+    });
+    expect(edgeStyles(plan)).toEqual([["dashed", "undirected"]]);
+    const moved = retargetGraph(plan.apply, NEW_GRAPH_ID, "g9");
+    expect(moved.every((step) => !("graphId" in step) || step.graphId === "g9")).toBe(true);
+
+    const existing = mapped({ graphs: [graph("g1", "Map"), graph("g2", "Two")] });
+    expect(importGraph(existing, "g2")).toMatchObject({ graphId: "g2", creates: false });
+    expect(importGraph(existing, "gone")).toMatchObject({ graphId: "g1", creates: false });
+  });
+});
+
+describe("column suggestions for the documented headers", () => {
+  test("each kind's documented headers map to its fields", () => {
+    expect(suggestColumns("people", ["Name", "Email", "Phone"], mapped())).toEqual([
+      { type: "field", name: "name" },
+      { type: "field", name: "email" },
+      { type: "field", name: "phone" },
+    ]);
+    expect(suggestColumns("logs", ["Person", "Date", "Notes", "Assessment", "Organizer"], mapped())).toEqual(
+      ["person", "date", "notes", "assessment", "organizer"].map((name) => ({ type: "field", name })),
+    );
+    expect(suggestColumns("edges", ["From", "To", "Relationship", "Direction"], mapped())).toEqual(
+      ["from", "to", "relationship", "direction"].map((name) => ({ type: "field", name })),
+    );
+  });
+
+  test("conversations accept an assessment label or number", () => {
+    const ws = mapped({ people: [withIdentity("p1", "Ada Lovelace", "ada@example.test")], graphs: [] });
+    const table = parseTable(
+      "Person,Date,Assessment\nAda Lovelace,2026-12-01,Supporter\nada@example.test,2026-12-02,4\nAda Lovelace,2026-12-03,Maybe\n",
+    );
+    const plan = planImport(ws, "logs", table, suggestColumns("logs", table.headers, ws));
+    expect(
+      plan.apply.flatMap((step) => (step.kind === "addLog" ? [step.log.assessment] : [])),
+    ).toEqual([2, 4]);
+    expect(plan.errors).toEqual([{ row: 4, message: "invalid assessment: Maybe" }]);
   });
 });

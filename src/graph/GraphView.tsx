@@ -1,5 +1,6 @@
 import {
   Background,
+  ViewportPortal,
   ConnectionMode,
   Controls,
   MarkerType,
@@ -8,16 +9,23 @@ import {
   type EdgeChange,
   type NodeChange,
 } from "@xyflow/react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { ArrowRight, Pencil, Plus, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Edge } from "../model/types";
 import type { Workspace } from "../model/types";
 import type { WmtStore } from "../sync/store";
-import { EdgePanel } from "./EdgePanel";
+import { EdgePanel, RelationshipFields } from "./EdgePanel";
 import { markers } from "./geometry";
-import { GraphPanel } from "./GraphPanel";
+import { fieldGroupId, fieldGroupName } from "../model/fieldGroup";
+import { derivedGroups } from "../model/groups";
+import { ASSESSMENT_LABELS, currentAssessment, isAssessment, relationships } from "./appearance";
+import { GraphEditPage, NewGraphPage } from "./GraphEditPage";
+import "./graphs.css";
 import { Legend } from "./Legend";
 import { MidpointEdge, type CanvasEdge } from "./MidpointEdge";
 import { NodeView } from "./NodeView";
-import { canConnect, toFlow, type FlowEdge, type FlowNode } from "./toFlow";
+import { usePending } from "./usePending";
+import { autoPersonId, canConnect, toFlow, type FlowEdge, type FlowNode } from "./toFlow";
 
 const nodeTypes = { subject: NodeView };
 const edgeTypes = { midpoint: MidpointEdge };
@@ -50,6 +58,8 @@ export interface GraphViewProps {
   canEdit: boolean;
   actions: GraphActions;
   onOpenPerson: (id: string) => void;
+  /** Opens this graph first, for example after importing connections into it. */
+  initialGraphId?: string;
 }
 
 type Selection =
@@ -59,17 +69,64 @@ type Selection =
 
 const noSelection: Selection = { kind: "none" };
 
+type Page = "read" | "edit" | "new";
+
+interface PendingEdge {
+  graphId: string;
+  fromSubject: string;
+  toSubject: string;
+  style: Edge["style"];
+  direction: Edge["direction"];
+}
+
 export function GraphView({
   workspace,
   canEdit,
   actions,
   onOpenPerson,
+  initialGraphId,
 }: GraphViewProps) {
   const graphs = workspace.graphs.filter((graph) => !graph.deleted);
-  const [graphId, setGraphId] = useState<string | null>(graphs[0]?.id ?? null);
+  const [graphId, setGraphId] = useState<string | null>(
+    graphs.find((candidate) => candidate.id === initialGraphId)?.id ?? graphs[0]?.id ?? null,
+  );
   const [selection, setSelection] = useState<Selection>(noSelection);
-  const [newTitle, setNewTitle] = useState("");
-  const [subjectId, setSubjectId] = useState("");
+  const [page, setPage] = useState<Page>("read");
+  // Edits shown while their Sheet write and re-read run, so nothing flickers back.
+  const [pendingMoves, trackMove] = usePending<{ x: number; y: number }>();
+  const [pendingEdges, trackEdge] = usePending<PendingEdge>();
+  const [pendingEdgeChanges, trackEdgeChange] = usePending<Partial<Pick<Edge, "style" | "direction">>>();
+  const [pendingRemovals, trackRemoval] = usePending<true>();
+  // Unsaved people keep the spot they were first shown at while this graph is open, so
+  // saving one person does not shift everyone else's automatic layout.
+  const autoSpots = useRef(new Map<string, { x: number; y: number }>());
+  const nextTemp = useRef(0);
+  // The relationship picker for a just-drawn edge; the edge is written when it closes.
+  const [picker, setPicker] = useState<({ id: string } & PendingEdge) | null>(null);
+  const pickerRef = useRef(picker);
+  pickerRef.current = picker;
+  const pickerWork = useRef(
+    new Map<string, { work: Promise<unknown>; choose: (choice: PendingEdge) => void }>(),
+  );
+
+  /** Closes the picker and writes the edge with the chosen relationship and direction. */
+  function closePicker() {
+    const open = pickerRef.current;
+    if (!open) return;
+    const { id, ...choice } = open;
+    const entry = pickerWork.current.get(id);
+    pickerWork.current.delete(id);
+    pickerRef.current = null;
+    setPicker(null);
+    if (!entry) return;
+    // Re-track under the final choice so the drawn edge keeps it through the write.
+    trackEdge(id, choice, entry.work);
+    entry.choose(choice);
+  }
+  const closePickerRef = useRef(closePicker);
+  closePickerRef.current = closePicker;
+  // Leaving the graph keeps the choice made so far.
+  useEffect(() => () => closePickerRef.current(), [graphId]);
 
   useEffect(() => {
     setGraphId((current) => {
@@ -92,40 +149,94 @@ export function GraphView({
     [workspace, graphId],
   );
 
+  useEffect(() => autoSpots.current.clear(), [graphId]);
+
   const decoratedNodes = useMemo(
     () =>
-      flow.nodes.map((node) => ({
-        ...node,
-        data: {
-          ...node.data,
-          canEdit,
-          ...(node.data.kind === "person"
-            ? { onOpen: () => onOpenPerson(node.data.subject.id) }
-            : {}),
-        },
-      })),
-    [flow.nodes, canEdit, onOpenPerson],
+      flow.nodes.filter((node) => !pendingRemovals.has(node.id)).map((node) => {
+        const subjectId = node.data.subject.id;
+        if (node.data.auto) {
+          const spot = autoSpots.current.get(subjectId);
+          if (spot) node = { ...node, position: spot };
+          else autoSpots.current.set(subjectId, node.position);
+        }
+        return {
+          ...node,
+          position: pendingMoves.get(subjectId) ?? node.position,
+          data: {
+            ...node.data,
+            canEdit,
+            ...(node.data.kind === "person"
+              ? { onOpen: () => setSelection({ kind: "node", id: node.id }) }
+              : {}),
+          },
+        };
+      }),
+    [flow.nodes, canEdit, pendingMoves, pendingRemovals],
   );
   const [nodes, setNodes] = useState(decoratedNodes);
   useEffect(() => setNodes(decoratedNodes), [decoratedNodes]);
 
-  const edges = useMemo(
-    () =>
-      flow.edges.map((edge) => {
-        const { start, end } = markers(edge.data!.edge.direction);
+  const edges = useMemo(() => {
+    const flowIdOf = new Map(flow.nodes.map((node) => [node.data.subject.id, node.id]));
+    const pending: FlowEdge[] = [];
+    for (const [id, saved] of pendingEdges) {
+      const edge = picker?.id === id ? picker : saved;
+      const source = flowIdOf.get(edge.fromSubject);
+      const target = flowIdOf.get(edge.toSubject);
+      if (edge.graphId !== graphId || !source || !target) continue;
+      // Swap to the saved edge as soon as the re-read brings it in.
+      if (flow.edges.some((saved) => saved.source === source && saved.target === target)) continue;
+      pending.push({
+        id,
+        type: "midpoint",
+        selectable: false,
+        deletable: false,
+        source,
+        target,
+        data: {
+          edge: {
+            id,
+            row: 0,
+            graphId: edge.graphId,
+            fromNodeId: source,
+            toNodeId: target,
+            style: edge.style,
+            direction: edge.direction,
+            dx: null,
+            dy: null,
+            deleted: false,
+          },
+        },
+      });
+    }
+    return [...flow.edges, ...pending]
+      .filter((edge) => !pendingRemovals.has(edge.id))
+      .map((edge) => {
+        const saved = { ...edge.data!.edge, ...pendingEdgeChanges.get(edge.id) };
+        const { start, end } = markers(saved.direction);
         return {
           ...edge,
           data: {
-            edge: edge.data!.edge,
-            canEdit,
+            edge: saved,
+            canEdit: canEdit && !pendingEdges.has(edge.id),
             onMidpoint: actions.setEdgeMidpoint,
           },
           markerStart: start ? arrow : undefined,
           markerEnd: end ? arrow : undefined,
         };
-      }),
-    [flow.edges, canEdit, actions.setEdgeMidpoint],
-  );
+      });
+  }, [
+    flow.nodes,
+    flow.edges,
+    graphId,
+    canEdit,
+    actions.setEdgeMidpoint,
+    pendingEdges,
+    picker,
+    pendingEdgeChanges,
+    pendingRemovals,
+  ]);
 
   const displayedNodes = useMemo(
     () =>
@@ -144,29 +255,57 @@ export function GraphView({
     [edges, selection],
   );
 
+  // Everyone is on every graph; only groups are placed by hand.
+  const groupCount = flow.nodes.filter((node) => node.data.kind === "group").length;
   const placed = new Set(flow.nodes.map((node) => node.data.subject.id));
   const available = [
-    ...workspace.people.map((person) => ({
-      id: person.id,
-      name: person.name,
-      kind: "person" as const,
-    })),
     ...workspace.groups
       .filter((group) => !group.deleted)
-      .map((group) => ({
-        id: group.id,
-        name: group.name,
-        kind: "group" as const,
+      .map((group) => ({ id: group.id, name: group.name })),
+    ...derivedGroups(workspace).flatMap(({ groups }) =>
+      groups.map((group) => ({
+        id: fieldGroupId(group.field, group.name),
+        name: fieldGroupName(group.field, group.name),
       })),
-  ].filter((subject) => !placed.has(subject.id));
+    ),
+  ].filter((group) => !placed.has(group.id));
 
   const selectedEdge =
     selection.kind === "edge"
-      ? workspace.edges.find(
-          (edge) =>
-            edge.id === selection.id && !edge.deleted && edge.graphId === graphId,
-        )
+      ? edges.find((edge) => edge.id === selection.id && !pendingEdges.has(edge.id))?.data?.edge
       : undefined;
+
+  // The picker sits at the middle of the new edge, in flow coordinates.
+  const pickerSpot = (() => {
+    if (!picker) return null;
+    const center = (subjectId: string) => {
+      const found = nodes.find((node) => node.data.subject.id === subjectId);
+      if (!found) return null;
+      return {
+        x: found.position.x + (found.measured?.width ?? 120) / 2,
+        y: found.position.y + (found.measured?.height ?? 40) / 2,
+      };
+    };
+    const a = center(picker.fromSubject);
+    const b = center(picker.toSubject);
+    return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null;
+  })();
+
+  const selectedNode =
+    selection.kind === "node" ? flow.nodes.find((node) => node.id === selection.id) : undefined;
+  const selectedPerson =
+    selectedNode?.data.kind === "person"
+      ? workspace.people.find((person) => person.id === selectedNode.data.subject.id)
+      : undefined;
+  const selectedAssessment = selectedPerson
+    ? currentAssessment(workspace, selectedPerson.id)
+    : null;
+
+  function showGraph(id: string | null) {
+    if (id !== null) setGraphId(id);
+    setSelection(noSelection);
+    setPage("read");
+  }
 
   function updateSelection(
     kind: "node" | "edge",
@@ -182,123 +321,111 @@ export function GraphView({
     }
   }
 
-  function createGraph(event: FormEvent) {
-    event.preventDefault();
-    const title = newTitle.trim();
-    if (!title) return;
-    setNewTitle("");
-    void Promise.resolve(actions.createGraph(title)).then((id) => {
-      if (typeof id === "string") {
-        setGraphId(id);
-        setSelection(noSelection);
-      }
-    });
+  function placeSubject(subjectId: string) {
+    if (!canEdit || graphId === null || subjectId === "") return;
+    // Groups sit in a column to the right of the people grid.
+    void actions.addNode(graphId, subjectId, 80 + 4 * 220 + 80, 80 + groupCount * 120);
   }
 
-  function placeSubject() {
-    if (!canEdit || graphId === null || subjectId === "") return;
-    const index = flow.nodes.length;
-    const x = 80 + (index % 4) * 220;
-    const y = 80 + Math.floor(index / 4) * 120;
-    void actions.addNode(graphId, subjectId, x, y);
-    setSubjectId("");
+  /** The saved node ID for a flow node, saving an automatic person node first. */
+  async function savedNodeId(flowId: string): Promise<string | undefined> {
+    const personId = autoPersonId(flowId);
+    if (personId === null) return flowId;
+    if (graphId === null) return undefined;
+    const position = nodes.find((node) => node.id === flowId)?.position ?? { x: 0, y: 0 };
+    const id = await actions.addNode(graphId, personId, position.x, position.y);
+    return typeof id === "string" ? id : undefined;
   }
+
+  if (page === "new" && canEdit) {
+    return (
+      <section className="graphs-view">
+        <NewGraphPage
+          onCreate={(title) => actions.createGraph(title)}
+          onDone={(id) => showGraph(id ?? null)}
+        />
+      </section>
+    );
+  }
+
+  if (page === "edit" && canEdit && graph) {
+    return (
+      <section className="graphs-view">
+        <GraphEditPage
+          key={graph.id}
+          workspace={workspace}
+          graph={graph}
+          onRename={(title) => actions.renameGraph(graph.id, title)}
+          onAppearance={(changes) => actions.setGraphAppearance(graph.id, changes)}
+          onDelete={() => actions.deleteGraph(graph.id)}
+          onDone={() => showGraph(null)}
+        />
+      </section>
+    );
+  }
+
+  const newGraphLink = canEdit && (
+    <button type="button" className="icon-link" onClick={() => setPage("new")}>
+      <Plus size={16} aria-hidden="true" />
+      New graph
+    </button>
+  );
+
+  const closeButton = (
+    <button
+      type="button"
+      className="icon-button"
+      aria-label="Close"
+      onClick={() => setSelection(noSelection)}
+    >
+      <X size={18} aria-hidden="true" />
+    </button>
+  );
 
   return (
     <section className="graphs-view">
-      <aside className="graph-sidebar">
-        <header>
-          <h2>Graphs</h2>
-        </header>
-        <ul className="graph-list">
-          {graphs.map((candidate) => (
-            <li key={candidate.id}>
-              <button
-                type="button"
-                aria-current={candidate.id === graphId ? "page" : undefined}
-                onClick={() => {
-                  setGraphId(candidate.id);
-                  setSelection(noSelection);
-                }}
-              >
-                {candidate.title}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {canEdit && (
-          <form className="new-graph" onSubmit={createGraph}>
-            <label className="editor-field">
-              New graph title
-              <input
-                value={newTitle}
-                onChange={(event) => setNewTitle(event.currentTarget.value)}
-              />
-            </label>
-            <button type="submit" disabled={newTitle.trim() === ""}>
-              Create graph
-            </button>
-          </form>
-        )}
-        {graph &&
-          (selectedEdge ? (
-            <EdgePanel
-              graph={graph}
-              edge={selectedEdge}
-              canEdit={canEdit}
-              onStyle={(style) => actions.setEdgeStyle(selectedEdge.id, style)}
-              onDirection={(direction) =>
-                actions.setEdgeDirection(selectedEdge.id, direction)
-              }
-            />
-          ) : (
-            <GraphPanel
-              workspace={workspace}
-              graph={graph}
-              canEdit={canEdit}
-              onRename={(title) => actions.renameGraph(graph.id, title)}
-              onAppearance={(changes) =>
-                actions.setGraphAppearance(graph.id, changes)
-              }
-              onDelete={() => actions.deleteGraph(graph.id)}
-            />
-          ))}
-      </aside>
-
       {graph ? (
         <div className="graph-workspace">
           <header className="graph-toolbar">
-            <div>
-              <h2>{graph.title}</h2>
-            </div>
+            <h2>{graph.title}</h2>
             <div className="graph-actions">
-              <span>{flow.nodes.length} mapped</span>
+              {graphs.length > 1 && (
+                <select
+                  aria-label="Switch graph"
+                  value={graph.id}
+                  onChange={(event) => showGraph(event.currentTarget.value)}
+                >
+                  {graphs.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {canEdit && (
+                <button type="button" className="icon-link" onClick={() => setPage("edit")}>
+                  <Pencil size={15} aria-hidden="true" />
+                  Edit graph
+                </button>
+              )}
+              {newGraphLink}
               {canEdit && available.length > 0 && (
-                <div className="graph-place">
-                  <select
-                    aria-label="Person or group"
-                    value={subjectId}
-                    onChange={(event) => setSubjectId(event.currentTarget.value)}
-                  >
-                    <option value="">Choose a person or group</option>
-                    {available.map((subject) => (
-                      <option key={subject.id} value={subject.id}>
-                        {subject.name}
-                        {subject.kind === "group" ? " (group)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={subjectId === ""}
-                    onClick={placeSubject}
-                  >
-                    Place on graph
-                  </button>
-                </div>
+                <select
+                  aria-label="Add group"
+                  value=""
+                  onChange={(event) => placeSubject(event.currentTarget.value)}
+                >
+                  <option value="">Add group…</option>
+                  {available.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
+                </select>
               )}
             </div>
           </header>
+          <div className="graph-body">
           <div className="graph-stage">
             <ReactFlow<FlowNode, CanvasEdge>
               key={graph.id}
@@ -332,14 +459,25 @@ export function GraphView({
                 );
               }}
               onEdgesChange={(changes) => updateSelection("edge", changes)}
-              onPaneClick={() => setSelection(noSelection)}
+              onPaneClick={() => {
+                setSelection(noSelection);
+                closePicker();
+              }}
               onNodeDragStop={(_, __, draggedNodes) => {
-                if (!canEdit) return;
+                if (!canEdit || graphId === null) return;
                 for (const dragged of draggedNodes) {
-                  void actions.moveNode(
-                    dragged.id,
-                    dragged.position.x,
-                    dragged.position.y,
+                  const { x, y } = dragged.position;
+                  const personId = autoPersonId(dragged.id);
+                  const subjectId =
+                    personId ??
+                    nodes.find((node) => node.id === dragged.id)?.data.subject.id ??
+                    dragged.id;
+                  trackMove(
+                    subjectId,
+                    { x, y },
+                    personId !== null
+                      ? actions.addNode(graphId, personId, x, y)
+                      : actions.moveNode(dragged.id, x, y),
                   );
                 }
               }}
@@ -347,13 +485,44 @@ export function GraphView({
                 if (!canEdit || graphId === null || !canConnect(source, target)) {
                   return;
                 }
-                void actions.addEdge(graphId, source, target, "solid", "directed");
+                const edgeGraph = graphId;
+                const subjectOf = (flowId: string) =>
+                  nodes.find((node) => node.id === flowId)?.data.subject.id;
+                const fromSubject = subjectOf(source!);
+                const toSubject = subjectOf(target!);
+                if (!fromSubject || !toSubject || !graph) return;
+                closePicker();
+                // Drawn at once under a temporary ID; the saved edge replaces it after the write.
+                const id = `pending:${++nextTemp.current}`;
+                const first: PendingEdge = {
+                  graphId: edgeGraph,
+                  fromSubject,
+                  toSubject,
+                  style: relationships(graph)[0]?.style ?? "solid",
+                  direction: "directed",
+                };
+                let choose!: (choice: PendingEdge) => void;
+                const chosen = new Promise<PendingEdge>((resolve) => (choose = resolve));
+                const work = (async () => {
+                  const from = await savedNodeId(source!);
+                  const to = await savedNodeId(target!);
+                  const choice = await chosen;
+                  if (from && to)
+                    await actions.addEdge(edgeGraph, from, to, choice.style, choice.direction);
+                })();
+                pickerWork.current.set(id, { work, choose });
+                trackEdge(id, first, work);
+                const opened = { id, ...first };
+                pickerRef.current = opened;
+                setPicker(opened);
               }}
               onBeforeDelete={async ({ nodes: deletedNodes, edges: deletedEdges }) => {
                 if (!canEdit) return false;
-                const ids = new Set(deletedNodes.map((node) => node.id));
+                // Everyone stays on every graph: only groups can be removed.
+                const removable = deletedNodes.filter((node) => node.data.kind === "group");
+                const ids = new Set(removable.map((node) => node.id));
                 return {
-                  nodes: deletedNodes,
+                  nodes: removable,
                   edges: deletedEdges.filter(
                     (edge) => !ids.has(edge.source) && !ids.has(edge.target),
                   ),
@@ -361,18 +530,94 @@ export function GraphView({
               }}
               onNodesDelete={(deletedNodes) => {
                 if (!canEdit) return;
-                for (const node of deletedNodes) void actions.removeNode(node.id);
+                for (const node of deletedNodes)
+                  trackRemoval(node.id, true, actions.removeNode(node.id));
               }}
               onEdgesDelete={(deletedEdges) => {
                 if (!canEdit) return;
-                for (const edge of deletedEdges) void actions.removeEdge(edge.id);
+                for (const edge of deletedEdges)
+                  trackRemoval(edge.id, true, actions.removeEdge(edge.id));
               }}
             >
               <Background gap={24} size={1.3} color="#b4c8cd" />
               <Controls position="top-left" />
               <MiniMap />
               <Legend workspace={workspace} graph={graph} />
+              {picker && pickerSpot && (
+                <ViewportPortal>
+                  <div
+                    className="relationship-picker nodrag nopan nowheel"
+                    role="dialog"
+                    aria-label="New connection"
+                    style={{ transform: `translate(-50%, -50%) translate(${pickerSpot.x}px, ${pickerSpot.y}px)` }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" || event.key === "Enter") closePicker();
+                    }}
+                  >
+                    <RelationshipFields
+                      graph={graph}
+                      name={picker.id}
+                      style={picker.style}
+                      direction={picker.direction}
+                      onStyle={(style) => setPicker((open) => open && { ...open, style })}
+                      onDirection={(direction) =>
+                        setPicker((open) => open && { ...open, direction })
+                      }
+                    />
+                    <button type="button" className="primary" onClick={closePicker}>
+                      Done
+                    </button>
+                  </div>
+                </ViewportPortal>
+              )}
             </ReactFlow>
+          </div>
+          {selectedPerson && (
+            <aside className="graph-side-panel" aria-label="Selected person">
+              <div className="graph-side-header">
+                <h3>{selectedPerson.name}</h3>
+                {closeButton}
+              </div>
+              {selectedPerson.email && <p>{selectedPerson.email}</p>}
+              <p>
+                {isAssessment(selectedAssessment)
+                  ? ASSESSMENT_LABELS[selectedAssessment]
+                  : "No assessment"}
+              </p>
+              <button
+                type="button"
+                className="icon-link"
+                onClick={() => onOpenPerson(selectedPerson.id)}
+              >
+                Open person
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </aside>
+          )}
+          {selectedEdge && (
+            <aside className="graph-side-panel">
+              <div className="graph-side-header">{closeButton}</div>
+              <EdgePanel
+                graph={graph}
+                edge={selectedEdge}
+                canEdit={canEdit}
+                onStyle={(style) =>
+                  trackEdgeChange(
+                    selectedEdge.id,
+                    { ...pendingEdgeChanges.get(selectedEdge.id), style },
+                    actions.setEdgeStyle(selectedEdge.id, style),
+                  )
+                }
+                onDirection={(direction) =>
+                  trackEdgeChange(
+                    selectedEdge.id,
+                    { ...pendingEdgeChanges.get(selectedEdge.id), direction },
+                    actions.setEdgeDirection(selectedEdge.id, direction),
+                  )
+                }
+              />
+            </aside>
+          )}
           </div>
         </div>
       ) : (
@@ -380,9 +625,10 @@ export function GraphView({
           <h2>No graphs yet</h2>
           <p>
             {canEdit
-              ? "Create a graph to start placing people and groups."
+              ? "Create a graph to map how people connect."
               : "An editor can create the first graph."}
           </p>
+          {newGraphLink}
         </div>
       )}
     </section>

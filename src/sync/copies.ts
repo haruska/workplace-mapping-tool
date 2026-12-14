@@ -1,3 +1,4 @@
+import { fieldGroupSubject } from "../model/fieldGroup";
 import type { GoogleApi } from "../google/api";
 import type { Workspace } from "../model/types";
 import { writeAnchored, type AnchoredEdit } from "./anchor";
@@ -15,6 +16,10 @@ function staleCopies(ws: Workspace): Array<AnchoredEdit & { tab: CopyTab }> {
   const names = new Map(
     [...ws.people, ...ws.groups].map((subject) => [subject.id, subject.name]),
   );
+  for (const node of ws.nodes) {
+    const group = fieldGroupSubject(ws, node.subjectId);
+    if (group) names.set(group.id, group.name);
+  }
   const titles = new Map(ws.graphs.map((graph) => [graph.id, graph.title]));
   const subjects = new Map(ws.nodes.map((node) => [node.id, node.subjectId]));
   const wanted: Record<

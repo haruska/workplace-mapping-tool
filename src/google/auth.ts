@@ -2,6 +2,40 @@ const GIS_SRC = "https://accounts.google.com/gsi/client";
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 const RENEWAL_MARGIN_MS = 5 * 60 * 1000;
 const DEFAULT_LIFETIME_SECONDS = 3600;
+/** sessionStorage key for the tab's token, so a reload keeps the user signed in. */
+export const AUTH_STORAGE_KEY = "wmt.auth";
+
+/** The part of the Web Storage API that auth uses. */
+export type AuthStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+interface StoredAuth {
+  token: string | null;
+  expiresAt: number | null;
+  needsReauth: boolean;
+}
+
+function defaultStorage(): AuthStorage | undefined {
+  try {
+    return globalThis.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function readStored(storage: AuthStorage | undefined): StoredAuth | null {
+  try {
+    const raw = storage?.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredAuth>;
+    return {
+      token: typeof parsed.token === "string" ? parsed.token : null,
+      expiresAt: typeof parsed.expiresAt === "number" ? parsed.expiresAt : null,
+      needsReauth: parsed.needsReauth === true,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export interface AuthState {
   signedIn: boolean;
@@ -32,6 +66,8 @@ export interface AuthDependencies {
   now?: () => number;
   schedule?: (callback: () => void, delay: number) => number;
   cancelSchedule?: (handle: number) => void;
+  /** Where the token survives reloads; defaults to sessionStorage. */
+  storage?: AuthStorage;
 }
 
 interface TokenResponse {
@@ -103,6 +139,7 @@ export function createAuth(clientId: string, dependencies: AuthDependencies = {}
   const schedule =
     dependencies.schedule ?? ((callback, delay) => window.setTimeout(callback, delay));
   const cancelSchedule = dependencies.cancelSchedule ?? ((handle) => window.clearTimeout(handle));
+  const storage = "storage" in dependencies ? dependencies.storage : defaultStorage();
   const listeners = new Set<(state: AuthState) => void>();
 
   let token: string | null = null;
@@ -127,7 +164,17 @@ export function createAuth(clientId: string, dependencies: AuthDependencies = {}
     return { signedIn: token !== null, needsReauth, expiresAt };
   }
 
+  function persist(): void {
+    try {
+      if (token === null && !needsReauth) storage?.removeItem(AUTH_STORAGE_KEY);
+      else storage?.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, expiresAt, needsReauth }));
+    } catch {
+      // Storage can be full or blocked; the session then lasts until reload.
+    }
+  }
+
   function notify(): void {
+    persist();
     const current = state();
     for (const listener of listeners) listener(current);
   }
@@ -161,7 +208,11 @@ export function createAuth(clientId: string, dependencies: AuthDependencies = {}
           scheduleRenewalIn(expiresAt - now() - RENEWAL_MARGIN_MS);
           return;
         }
-        void requestToken("", "renew").catch(() => {});
+        // After a reload the Google script may not be loaded yet.
+        const renewal = readOauth2()
+          ? requestToken("", "renew")
+          : ensureGis().then(() => requestToken("", "renew"));
+        void renewal.catch(() => {});
       },
       Math.max(0, delay),
     );
@@ -255,6 +306,18 @@ export function createAuth(clientId: string, dependencies: AuthDependencies = {}
     });
     if (active?.id === id) activePromise = promise;
     return promise;
+  }
+
+  // Restore this tab's session: a live token signs the user straight back in;
+  // an expired one asks for a one-click reauthorization instead of a sign-out.
+  const stored = readStored(storage);
+  if (stored?.token && stored.expiresAt !== null && !stored.needsReauth && now() < stored.expiresAt) {
+    token = stored.token;
+    expiresAt = stored.expiresAt;
+    scheduleRenewalIn(expiresAt - now() - RENEWAL_MARGIN_MS);
+  } else if (stored) {
+    needsReauth = true;
+    persist();
   }
 
   async function getToken(forceRefresh = false): Promise<string> {

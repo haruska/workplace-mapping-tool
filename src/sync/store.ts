@@ -1,3 +1,5 @@
+import { DEFAULT_RELATIONSHIPS } from "../graph/appearance";
+import { fieldGroupSubject } from "../model/fieldGroup";
 import type { GoogleApi, SheetInfo } from "../google/api";
 import { applyOptionToggle, type OptionToggle } from "../model/fields";
 import type {
@@ -26,15 +28,12 @@ import {
   subjectTag,
   tableRange,
   type Tab,
-  type WmtTab,
 } from "./tabs";
 import {
   deleteGraph,
   deleteGroup,
   deletePerson,
-  emptyTrash,
   markDeleted,
-  restore,
 } from "./trash";
 import {
   addField,
@@ -140,7 +139,7 @@ function personRow(ws: Workspace, values: Values): NewRow {
 }
 
 const displayName = (ws: Workspace, id: string) =>
-  getEntity([...ws.people, ...ws.groups], id, "Subject").name;
+  fieldGroupSubject(ws, id)?.name ?? getEntity([...ws.people, ...ws.groups], id, "Subject").name;
 
 /** Only rows with a WMT tag can be linked; viewers' untagged rows wait for an editor. */
 function requireTagged(ws: Workspace, id: string) {
@@ -166,7 +165,8 @@ function nodeRow(
   const graph = getEntity(ws.graphs, graphId, "Graph");
   if (placed.some((n) => n.graphId === graphId && n.subjectId === subjectId))
     throw new Error("This subject is already on this graph.");
-  requireTagged(ws, subjectId);
+  // Field groups are a dropdown value, not a row, so there is no tag to check.
+  if (!fieldGroupSubject(ws, subjectId)) requireTagged(ws, subjectId);
   const id = crypto.randomUUID();
   placed.push({ id, graphId, subjectId });
   return {
@@ -548,6 +548,13 @@ export function createStore(api: GoogleApi, file: string) {
         return editRow(api, file, ws, "groups", id, { Type: typeId });
       }),
     deleteGroup: (id: string) => mutate((ws) => deleteGroup(api, file, ws, id)),
+    /** Turns a select or multiselect People field on or off as a source of groups. */
+    setGroupingField: (header: string, on: boolean) =>
+      mutate(async () => {
+        const [sheet] = settingsSheets(await api.sheets(file));
+        if (!sheet) throw new Error("Missing WMT Settings.");
+        await api.append(file, tableRange(sheet.title), [["groupingField", header, on ? "on" : "off"]], "RAW");
+      }),
     addGroupType: (name: string, shape: Shape) =>
       mutate(() =>
         createGroupType(api, file, {
@@ -562,7 +569,12 @@ export function createStore(api: GoogleApi, file: string) {
       mutate((ws) => removeGroupType(api, file, ws, id)),
     createGraph: (title: string) =>
       mutate((ws) =>
-        appendRecord(api, file, ws, "graphs", { Title: required(title) }),
+        appendRecord(api, file, ws, "graphs", {
+          Title: required(title),
+          "Solid means": DEFAULT_RELATIONSHIPS.solid,
+          "Dashed means": DEFAULT_RELATIONSHIPS.dashed,
+          "Dotted means": DEFAULT_RELATIONSHIPS.dotted,
+        }),
       ),
     renameGraph: (id: string, title: string) =>
       mutate(async (ws) => {
@@ -675,17 +687,6 @@ export function createStore(api: GoogleApi, file: string) {
       }),
     deleteLog: (id: string) =>
       mutate((ws) => markDeleted(api, file, ws, "logs", [id])),
-    restore: (tab: WmtTab, ids: string[]) =>
-      mutate((ws) => restore(api, file, ws, tab, ids)),
-    emptyTrash: () =>
-      mutate(async (ws) => {
-        const result = await emptyTrash(api, file, ws);
-        if (result.conflicts)
-          throw new Error(
-            `${result.erased} rows erased; ${result.conflicts} rows changed. Try again.`,
-          );
-        return result;
-      }),
     resolveDuplicate: (tab: Tab, keepRow: number, id: string) =>
       mutate((ws) => resolveDuplicate(api, file, ws, tab, keepRow, id)),
     // One tagged-edit pass, one append per tab, and the usual single reload afterwards.

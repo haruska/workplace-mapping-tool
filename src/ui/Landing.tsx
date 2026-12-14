@@ -1,20 +1,31 @@
-import type { FormEvent } from "react";
+import { ArrowRight, FolderOpen, Plus } from "lucide-react";
+import { useState, type FormEvent } from "react";
 
 export interface LandingProps {
   signedIn: boolean;
+  /** The Google sign-in expired; one click continues to the same Sheet. */
+  resume?: boolean;
   busy?: boolean;
   onSignIn: () => void;
-  templateUrl?: string;
   sheetUrl?: string;
   onSheetUrlChange?: (value: string) => void;
+  /** Opens Google Picker, filtered to the pasted Sheet when `focused`. */
   onChooseFile?: (focused: boolean) => void;
-  onSignOut?: () => void;
+  /** Creates a blank Sheet with this trimmed, non-empty title. */
+  onCreateSheet?: (title: string) => void;
 }
 
-const PRIVACY_SENTENCE =
-  "Everything you save is plain text in your Google Sheet, readable by Google and anyone the sheet is shared with. Use a personal Google account and fictional data only.";
+export function Landing({ signedIn, resume = false, busy = false, onSignIn, sheetUrl, onSheetUrlChange, onChooseFile, onCreateSheet }: LandingProps) {
+  const [sheetName, setSheetName] = useState("Workplace map");
+  const [nameMissing, setNameMissing] = useState(false);
 
-export function Landing({ signedIn, busy = false, onSignIn, templateUrl, sheetUrl, onSheetUrlChange, onChooseFile, onSignOut }: LandingProps) {
+  function create(event: FormEvent) {
+    event.preventDefault();
+    const title = sheetName.trim();
+    setNameMissing(title === "");
+    if (title) onCreateSheet?.(title);
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     onChooseFile?.(true);
@@ -23,30 +34,44 @@ export function Landing({ signedIn, busy = false, onSignIn, templateUrl, sheetUr
   return (
     <main className="landing">
       <section className="landing-hero">
+        <p className="landing-badge">Pilot</p>
         <h1>Workplace Mapping Tool</h1>
-        <p className="landing-lead">
-          {templateUrl ? (
-            <a className="landing-link" href={templateUrl} target="_blank" rel="noreferrer">Make a copy of the fictional Juniper Hotel Sheet</a>
-          ) : (
-            <>The Drive template isn't configured. To try the app, import the <a className="landing-link" href={`${import.meta.env.BASE_URL}samples/roster.csv`}>fictional Juniper Hotel CSV</a> into a new Google Sheet.</>
-          )}
-          {" Keep your copy restricted. To work together, share it in Google Sheets with named teammates only."}
-        </p>
-        <p className="landing-lead">{PRIVACY_SENTENCE}</p>
         {signedIn ? (
-          <form onSubmit={submit}>
-            <p className="landing-lead">Paste the URL of your copy, then select it in Google Picker. Pasting a link does not grant access.</p>
-            <label className="landing-sheet-url">
-              Google Sheets URL
-              <input type="text" inputMode="url" autoComplete="off" spellCheck={false} value={sheetUrl ?? ""}
-                onChange={(event) => onSheetUrlChange?.(event.currentTarget.value)} disabled={busy} />
-            </label>
-            <div className="landing-actions">
-              <button type="submit" className="primary" disabled={busy}>Find my copy in Google Picker</button>
-              <button type="button" disabled={busy} onClick={() => onChooseFile?.(false)}>Browse Google Drive</button>
-              <button type="button" disabled={busy} onClick={onSignOut}>Sign out</button>
-            </div>
-          </form>
+          <>
+            <p className="landing-lead">Your map lives in a Google Sheet. Create a blank one or use an existing Sheet.</p>
+            <form onSubmit={create} noValidate>
+              <label className="landing-sheet-url">
+                Sheet name
+                <input type="text" autoComplete="off" value={sheetName} disabled={busy}
+                  aria-invalid={nameMissing || undefined} aria-describedby={nameMissing ? "sheet-name-missing" : undefined}
+                  onChange={(event) => {
+                    setSheetName(event.currentTarget.value);
+                    setNameMissing(false);
+                  }} />
+              </label>
+              {nameMissing && <p id="sheet-name-missing" className="landing-field-error" role="alert">Enter a name for the Sheet.</p>}
+              <div className="landing-actions">
+                <button type="submit" className="primary" disabled={busy}><Plus size={16} aria-hidden="true" />Create a blank Sheet</button>
+              </div>
+            </form>
+            <form className="landing-open" onSubmit={submit}>
+              <label className="landing-sheet-url">
+                Google Sheets URL
+                <input type="text" inputMode="url" autoComplete="off" spellCheck={false} value={sheetUrl ?? ""}
+                  onChange={(event) => onSheetUrlChange?.(event.currentTarget.value)} disabled={busy} />
+              </label>
+              <div className="landing-actions">
+                <button type="submit" disabled={busy}>Continue<ArrowRight size={16} aria-hidden="true" /></button>
+                <button type="button" className="landing-link-button" disabled={busy} onClick={() => onChooseFile?.(false)}><FolderOpen size={16} aria-hidden="true" />Browse Drive</button>
+              </div>
+              <p className="landing-hint">Pasting a link doesn't grant access. Confirm the Sheet in Google Picker.</p>
+            </form>
+          </>
+        ) : resume ? (
+          <>
+            <p className="landing-lead">Google needs you to sign in again to keep using this sheet.</p>
+            <button type="button" className="primary" onClick={onSignIn} disabled={busy}>Continue with Google</button>
+          </>
         ) : (
           <button type="button" className="primary" onClick={onSignIn} disabled={busy}>Sign in with Google</button>
         )}

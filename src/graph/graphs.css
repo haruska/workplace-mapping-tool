@@ -1,0 +1,187 @@
+/* Graphs: read mode fills the main area; edit and new pages are plain forms. */
+.graphs-view {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 24px);
+  min-height: 560px;
+}
+
+.graph-workspace {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  background: #e3efe8;
+}
+
+.graph-toolbar h2 {
+  margin: 0;
+  font: bold 24px Georgia, serif;
+}
+
+.graph-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.graph-actions select {
+  max-width: 240px;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+
+.graph-body {
+  position: relative;
+  display: flex;
+  min-height: 0;
+}
+
+.graph-stage {
+  flex: 1;
+  min-width: 0;
+  background: radial-gradient(ellipse at top right, #e5f0e5, #f7f9f5 75%);
+}
+
+.graph-side-panel {
+  width: 260px;
+  padding: 14px 16px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--paper);
+}
+
+.graph-side-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -6px -8px 0 0;
+}
+
+.graph-side-header .icon-button {
+  margin-left: auto;
+}
+
+.graph-side-panel h3 {
+  margin: 6px 0 6px;
+  font: bold 20px Georgia, serif;
+}
+
+.graph-side-panel p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.graph-page {
+  display: grid;
+  gap: 10px;
+  width: min(480px, 100%);
+  padding: clamp(16px, 3vw, 32px);
+}
+
+.graph-back {
+  justify-self: start;
+}
+
+.graph-page h2 {
+  margin: 0 0 6px;
+  font: bold 28px Georgia, serif;
+}
+
+.graph-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.delete-graph {
+  margin-left: auto;
+}
+
+.graph-empty {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 32px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.graph-empty h2 {
+  margin: 0;
+  font: bold 28px Georgia, serif;
+}
+
+@media (max-width: 900px) {
+  .graphs-view {
+    height: auto;
+    min-height: 600px;
+  }
+
+  .graph-workspace {
+    min-height: 480px;
+  }
+
+  .graph-side-panel {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: min(260px, 100%);
+    max-height: 60%;
+    border-top: 1px solid var(--border);
+  }
+}
+
+.relationship-picker {
+  position: absolute;
+  z-index: 10;
+  display: grid;
+  gap: 8px;
+  width: 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 6px 18px rgba(15, 40, 35, 0.18);
+  pointer-events: all;
+}
+
+.relationship-picker .editor-options {
+  margin: 0;
+}
+
+.relationship-picker button {
+  justify-self: end;
+}
+
+.relationship-options label,
+.relationship-fields label > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.relationship-options .legend-line,
+.relationship-fields .legend-line {
+  width: 24px;
+  height: 8px;
+  stroke: #475569;
+  stroke-width: 2;
+}

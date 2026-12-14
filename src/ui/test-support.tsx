@@ -8,7 +8,11 @@ import { setupWorkbook } from "../sync/connect";
 import { createStore, type WmtStore } from "../sync/store";
 import { App, type AppProps } from "./App";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+});
 
 export const file = "workbook";
 
@@ -122,6 +126,6 @@ export async function openApp(api: GoogleApi, props: Partial<AppProps> = {}) {
     />,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Browse Google Drive" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Browse Drive" }));
   return auth;
 }

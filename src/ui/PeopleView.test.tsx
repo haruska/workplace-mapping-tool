@@ -79,3 +79,18 @@ it("peopleViewSearchAndLatestAssessment", async () => {
   expect(screen.getByRole("row", { name: /Ada/ })).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Grace/ })).toBeNull();
 });
+
+it("emptyRosterLinksToAddPersonAndImport", async () => {
+  const store = await openWorkspace(fakeGoogle({ grid: [["Name", "Email"]] }));
+  const onImport = vi.fn();
+  const onAddPerson = vi.fn();
+  render(
+    <PeopleView workspace={workspaceOf(store)} canEdit onOpenPerson={vi.fn()} onAddPerson={onAddPerson} onImport={onImport} />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Add a person" }));
+  expect(onAddPerson).toHaveBeenCalledOnce();
+
+  fireEvent.click(screen.getByRole("button", { name: "import a CSV" }));
+  expect(onImport).toHaveBeenCalledOnce();
+});

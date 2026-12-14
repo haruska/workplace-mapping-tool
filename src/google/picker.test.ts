@@ -147,7 +147,7 @@ describe("pickSpreadsheet", () => {
 
   it("requires explicit fallback when the Google library has no ID filter", async () => {
     installPicker(true);
-    await expect(pickSpreadsheet("token-1", { fileId: "file-1" }, config)).rejects.toThrow(/browse Google Drive/i);
+    await expect(pickSpreadsheet("token-1", { fileId: "file-1" }, config)).rejects.toThrow(/browse Drive/i);
     expect(built).toBeNull();
   });
 

@@ -1,178 +1,101 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import type { WmtStore } from "../sync/store";
+import { expect, it, vi } from "vitest";
+import { planImport, suggestColumns } from "../import/importModel";
+import { parseTable } from "../import/table";
+import { derivedGroups } from "../model/groups";
+import { createStore, type WmtStore } from "../sync/store";
 import { GroupsView } from "./GroupsView";
-import { fakeGoogle, openWorkspace, workspaceOf } from "./test-support";
+import { fakeGoogle, file, openWorkspace, workspaceOf } from "./test-support";
 
-afterEach(cleanup);
-
-function Harness({ store, canEdit = true }: { store: WmtStore; canEdit?: boolean }) {
+function Harness({ store, onOpenPerson }: { store: WmtStore; onOpenPerson: (id: string) => void }) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return state.workspace ? (
-    <GroupsView workspace={state.workspace} canEdit={canEdit} actions={store.actions} />
-  ) : null;
+  return state.workspace ? <GroupsView workspace={state.workspace} onOpenPerson={onOpenPerson} /> : null;
 }
 
-async function groupsStore() {
+async function departments() {
   const api = fakeGoogle({
     grid: [
-      ["Name", "Email"],
-      ["Ada", "ada@example.test"],
+      ["Name", "Department", "Shift"],
+      ["Ada", "Kitchen", "Day"],
+      ["Grace", "Front desk", "Night"],
+      ["Lin", "Kitchen", "Night"],
     ],
+    validations: {
+      1: { condition: { type: "ONE_OF_LIST", values: [{ userEnteredValue: "Kitchen" }, { userEnteredValue: "Front desk" }] } },
+      2: { condition: { type: "ONE_OF_LIST", values: [{ userEnteredValue: "Day" }, { userEnteredValue: "Night" }] } },
+    },
   });
-  return { api, store: await openWorkspace(api) };
+  return { api, store: await openWorkspace(api, { name: "Name" }) };
 }
 
-describe("GroupsView", () => {
-  test("groupsAndGroupTypesCrud", async () => {
-    const { store } = await groupsStore();
-    render(<Harness store={store} />);
+function members(store: WmtStore, field: string, name: string) {
+  return derivedGroups(workspaceOf(store))
+    .find((section) => section.field.header === field)
+    ?.groups.find((group) => group.name === name)
+    ?.members.map((person) => person.name);
+}
 
-    fireEvent.change(await screen.findByLabelText("New type name"), {
-      target: { value: "Region" },
-    });
-    fireEvent.change(screen.getByLabelText("New type shape"), {
-      target: { value: "diamond" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add group type" }));
-    await screen.findByLabelText("Type name: Region");
+it("groups come from dropdown fields and follow edits to a person", async () => {
+  const { store } = await departments();
+  expect(members(store, "Department", "Kitchen")).toEqual(["Ada", "Lin"]);
+  expect(members(store, "Shift", "Night")).toEqual(["Grace", "Lin"]);
 
-    const typeRow = screen.getByLabelText("Type name: Region").closest("li");
-    if (!typeRow) throw new Error("The group type row did not render.");
-    fireEvent.change(screen.getByLabelText("Type name: Region"), {
-      target: { value: "Territory" },
-    });
-    fireEvent.change(screen.getByLabelText("Shape: Region"), {
-      target: { value: "ellipse" },
-    });
-    fireEvent.click(within(typeRow).getByRole("button", { name: "Save type" }));
-    await screen.findByLabelText("Type name: Territory");
-    expect(
-      workspaceOf(store).settings.groupTypes.find((type) => type.name === "Territory")?.shape,
-    ).toBe("ellipse");
+  const lin = workspaceOf(store).people.find((person) => person.name === "Lin")!;
+  await store.actions.editPerson(lin.id, { Department: "Front desk" });
+  expect(members(store, "Department", "Kitchen")).toEqual(["Ada"]);
+  expect(members(store, "Department", "Front desk")).toEqual(["Grace", "Lin"]);
+});
 
-    fireEvent.change(screen.getByLabelText("New group name"), {
-      target: { value: "North" },
-    });
-    fireEvent.change(screen.getByLabelText("New group type"), {
-      target: { value: workspaceOf(store).settings.groupTypes.find((type) => type.name === "Territory")!.id },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add group" }));
-    await screen.findByLabelText("Group name: North");
+it("a grouping field can be turned off and the setting survives reload", async () => {
+  const { api, store } = await departments();
+  await store.actions.setGroupingField("Shift", false);
+  const fresh = createStore(api, file);
+  await fresh.actions.reload();
+  expect(derivedGroups(workspaceOf(fresh)).map((section) => section.field.header)).toEqual(["Department"]);
 
-    fireEvent.change(screen.getByLabelText("Group name: North"), {
-      target: { value: "Northern" },
-    });
-    fireEvent.blur(screen.getByLabelText("Group name: North"));
-    await screen.findByLabelText("Group name: Northern");
+  await fresh.actions.setGroupingField("Shift", true);
+  expect(derivedGroups(workspaceOf(fresh)).map((section) => section.field.header)).toEqual(["Department", "Shift"]);
+});
 
-    fireEvent.change(screen.getByLabelText("Group type: Northern"), {
-      target: { value: workspaceOf(store).settings.groupTypes[0].id },
-    });
-    await waitFor(() =>
-      expect(workspaceOf(store).groups[0].typeId).toBe(
-        workspaceOf(store).settings.groupTypes[0].id,
-      ),
-    );
+it("a group page lists its members and opens a person", async () => {
+  const { store } = await departments();
+  const open = vi.fn();
+  render(<Harness store={store} onOpenPerson={open} />);
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Delete group: Northern" }));
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Group name: Northern")).toBeNull(),
-    );
-    expect(workspaceOf(store).groups[0].deleted).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /^Kitchen/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Lin" }));
+  expect(open).toHaveBeenCalledWith(workspaceOf(store).people.find((person) => person.name === "Lin")!.id);
+  expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+});
 
-    const territoryRow = screen.getByLabelText("Type name: Territory").closest("li");
-    if (!territoryRow) throw new Error("The group type row disappeared.");
-    fireEvent.click(within(territoryRow).getByRole("button", { name: "Remove type" }));
-    await waitFor(() =>
-      expect(
-        workspaceOf(store).settings.groupTypes.some((type) => type.name === "Territory"),
-      ).toBe(false),
-    );
-    confirm.mockRestore();
+it("importing the sample CSV yields Department and Shift groups", async () => {
+  const api = fakeGoogle({ grid: [["Name", "Email", "Phone"]] });
+  const store = await openWorkspace(api, { name: "Name", email: "Email", phone: "Phone" });
+  const table = parseTable(readFileSync("public/samples/roster.csv", "utf8"));
+  const columns = suggestColumns("people", table.headers, workspaceOf(store));
+  const plan = planImport(workspaceOf(store), "people", table, columns);
+  expect((await store.actions.applyImport({ apply: plan.apply }))?.status).toBe("done");
+
+  const fields = derivedGroups(workspaceOf(store)).map((section) => section.field.header);
+  expect(fields).toEqual(expect.arrayContaining(["Department", "Shift"]));
+  const total = derivedGroups(workspaceOf(store))
+    .find((section) => section.field.header === "Department")!
+    .groups.reduce((sum, group) => sum + group.members.length, 0);
+  expect(total).toBe(table.rows.filter((row) => row.some((cell) => cell.trim())).length);
+});
+
+it("plain text columns with shared values are groups; unique or long text is not", async () => {
+  const api = fakeGoogle({
+    grid: [
+      ["Name", "Email", "Department", "Badge", "Notes"],
+      ["Ada", "ada@example.test", "Kitchen", "A1", "x".repeat(80)],
+      ["Grace", "grace@example.test", "Front desk", "B2", "x".repeat(80)],
+      ["Lin", "lin@example.test", "Kitchen", "C3", ""],
+    ],
   });
-
-  test("a teammate's rename survives a shape-only type edit", async () => {
-    const { api, store } = await groupsStore();
-    render(<Harness store={store} />);
-    const type = workspaceOf(store).settings.groupTypes[0];
-    const settings = (await api.sheets("workbook")).find((sheet) =>
-      sheet.metadataKeys?.includes("wmt-settings"),
-    );
-    if (!settings) throw new Error("Settings sheet missing");
-    const grid = api.getGrid("workbook", settings.sheetId);
-    const row =
-      grid.findIndex(
-        (line) => line[0] === "groupType" && line[1] === type.id,
-      ) + 1;
-    api.setCell("workbook", settings.sheetId, row, 2, "Renamed by teammate");
-
-    fireEvent.change(await screen.findByLabelText(`Shape: ${type.name}`), {
-      target: { value: "diamond" },
-    });
-    const typeRow = screen
-      .getByLabelText(`Type name: ${type.name}`)
-      .closest("li");
-    if (!typeRow) throw new Error("The group type row did not render.");
-    fireEvent.click(within(typeRow).getByRole("button", { name: "Save type" }));
-
-    await waitFor(() =>
-      expect(
-        workspaceOf(store).settings.groupTypes.find(
-          (candidate) => candidate.id === type.id,
-        ),
-      ).toMatchObject({ name: "Renamed by teammate", shape: "diamond" }),
-    );
-    expect(api.getGrid("workbook", settings.sheetId)[row - 1][2]).toBe(
-      "Renamed by teammate",
-    );
-  });
-
-  test("a teammate's same-cell change wins over the editor's save", async () => {
-    const { api, store } = await groupsStore();
-    const type = workspaceOf(store).settings.groupTypes[0];
-    const settings = (await api.sheets("workbook")).find((sheet) =>
-      sheet.metadataKeys?.includes("wmt-settings"),
-    );
-    if (!settings) throw new Error("Settings sheet missing");
-    const grid = api.getGrid("workbook", settings.sheetId);
-    const row =
-      grid.findIndex(
-        (line) => line[0] === "groupType" && line[1] === type.id,
-      ) + 1;
-    api.setCell("workbook", settings.sheetId, row, 3, "ellipse");
-
-    await store.actions.editGroupType(type.id, { shape: "diamond" });
-
-    expect(store.get().saving).toBe("failed");
-    expect(api.getGrid("workbook", settings.sheetId)[row - 1][3]).toBe(
-      "ellipse",
-    );
-  });
-
-  test("groupNamesRenderLiterally", async () => {
-    const { store } = await groupsStore();
-    render(<Harness store={store} />);
-
-    fireEvent.change(await screen.findByLabelText("New group name"), {
-      target: { value: "<b>Night</b>" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add group" }));
-
-    const field = (await screen.findByLabelText("Group name: <b>Night</b>")) as HTMLInputElement;
-    expect(field.value).toBe("<b>Night</b>");
-    expect(document.querySelector("b")).toBeNull();
-  });
-
-  test("viewersCannotChangeGroupsOrTypes", async () => {
-    const { store } = await groupsStore();
-    render(<Harness store={store} canEdit={false} />);
-
-    await screen.findByText("Group types");
-    expect(screen.queryByLabelText("New group name")).toBeNull();
-    expect(screen.queryByLabelText("New type name")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add group" })).toBeNull();
-  });
+  const store = await openWorkspace(api, { name: "Name", email: "Email" });
+  expect(derivedGroups(workspaceOf(store)).map((section) => section.field.header)).toEqual(["Department"]);
+  expect(members(store, "Department", "Kitchen")).toEqual(["Ada", "Lin"]);
 });

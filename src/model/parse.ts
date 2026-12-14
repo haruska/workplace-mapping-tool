@@ -1,3 +1,4 @@
+import { isFieldGroupId, parseFieldGroupId } from "./fieldGroup";
 import { normalizeHeader } from "./mapping";
 import type {
   Edge,
@@ -573,7 +574,8 @@ export function parseWorkspace(settings: Settings, input: WorkbookInput): Worksp
     const subjectId = headerCell(data, nodeIndexes, "Person or Group ID");
     const x = parseNumber(headerCell(data, nodeIndexes, "X"));
     const y = parseNumber(headerCell(data, nodeIndexes, "Y"));
-    if (!isValidID(graphId) || !isValidID(subjectId) || x === null || y === null) {
+    const subjectFormat = isValidID(subjectId) || parseFieldGroupId(subjectId) !== null;
+    if (!isValidID(graphId) || !subjectFormat || x === null || y === null) {
       issues.push({
         kind: "malformed-row",
         tab: "nodes",
@@ -588,6 +590,8 @@ export function parseWorkspace(settings: Settings, input: WorkbookInput): Worksp
   const nodeIDs = new Map(nodes.map((node) => [node.id, node]));
   const personIDs = new Set(people.map((person) => person.id));
   const groupIDs = new Set(groups.map((group) => group.id));
+  const knownSubject = (id: string) =>
+    personIDs.has(id) || groupIDs.has(id) || isFieldGroupId(input.contactFields, id);
 
   for (const node of nodes) {
     if (!graphIDs.has(node.graphId)) {
@@ -599,7 +603,7 @@ export function parseWorkspace(settings: Settings, input: WorkbookInput): Worksp
         message: `Node "${node.id}" points at unknown graph "${node.graphId}".`,
       });
     }
-    if (!personIDs.has(node.subjectId) && !groupIDs.has(node.subjectId)) {
+    if (!knownSubject(node.subjectId)) {
       issues.push({
         kind: "missing-subject",
         tab: "nodes",
@@ -705,11 +709,8 @@ export function parseWorkspace(settings: Settings, input: WorkbookInput): Worksp
         message: `Edge "${id}" connects a node that belongs to a different graph.`,
       });
     }
-    const fromSubjectValid =
-      fromNode !== undefined &&
-      (personIDs.has(fromNode.subjectId) || groupIDs.has(fromNode.subjectId));
-    const toSubjectValid =
-      toNode !== undefined && (personIDs.has(toNode.subjectId) || groupIDs.has(toNode.subjectId));
+    const fromSubjectValid = fromNode !== undefined && knownSubject(fromNode.subjectId);
+    const toSubjectValid = toNode !== undefined && knownSubject(toNode.subjectId);
     if ((fromNode && !fromSubjectValid) || (toNode && !toSubjectValid)) {
       issues.push({
         kind: "missing-subject",

@@ -27,6 +27,9 @@ export function serializeSettings(settings: Settings): Grid {
   for (const id of settings.tagFallbacks ?? []) {
     grid.push(["tagFallback", id]);
   }
+  for (const header of settings.groupingOff ?? []) {
+    grid.push(["groupingField", header, "off"]);
+  }
   return grid;
 }
 
@@ -97,6 +100,14 @@ export function parseSettings(grid: Grid): Settings | Issue {
     .map((row) => row.values[0] ?? "")
     .filter((id) => id !== "");
 
+  // Append-only: the last row for a field decides whether it is a grouping field.
+  const grouping = new Map<string, boolean>();
+  for (const row of all("groupingField")) {
+    const [header, state] = row.values;
+    if (header) grouping.set(header, state !== "off");
+  }
+  const groupingOff = [...grouping].filter(([, on]) => !on).map(([header]) => header);
+
   const multiselectOptions: Record<string, string[]> = {};
   for (const row of all("multiselectOption")) {
     const [header, option] = row.values;
@@ -119,5 +130,6 @@ export function parseSettings(grid: Grid): Settings | Issue {
       .filter((header) => header !== ""),
     ...(Object.keys(multiselectOptions).length ? { multiselectOptions } : {}),
     ...(tagFallbacks.length ? { tagFallbacks } : {}),
+    ...(groupingOff.length ? { groupingOff } : {}),
   };
 }

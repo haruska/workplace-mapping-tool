@@ -1,0 +1,10 @@
+From,To,Relationship,Direction
+Amara Stone,Mateo Flynn,Works with,Two-way
+Amara Stone,Alex Reed,Works with,Two-way
+Tess Kim,Ravi Bell,Works with,Two-way
+Jo Rivera,Nina Boyd,Friends,Two-way
+Jo Rivera,Imani Locke,Works with,Two-way
+Alex Reed,Amara Stone,Influences,One-way
+Jo Rivera,Tess Kim,Friends,Two-way
+Tess Kim,Mateo Flynn,Influences,One-way
+nina.boyd@example.test,Imani Locke,Friends,Two-way

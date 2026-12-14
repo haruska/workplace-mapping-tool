@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { deletePerson, emptyTrash, markDeleted, restore } from "./trash";
+import { deletePerson, markDeleted } from "./trash";
 import { alice, bob, configured, file, ready, workbook } from "./test-fixtures";
 
-it("markDeletedIsAnEditAndRestoreClears", async () => {
+it("markDeletedIsAnEditThatKeepsTheRow", async () => {
   const api = workbook();
   const ws = await configured(api);
   expect(await markDeleted(api, file, ws, "graphs", [ws.graphs[0].id])).toBe(
@@ -10,10 +10,6 @@ it("markDeletedIsAnEditAndRestoreClears", async () => {
   );
   expect((await ready(api)).graphs[0].deleted).toBe(true);
   expect(api.getGrid(file, ws.settings.tabs.graphs)).toHaveLength(2);
-  expect(await restore(api, file, ws, "graphs", [ws.graphs[0].id])).toBe(
-    "saved",
-  );
-  expect((await ready(api)).graphs[0].deleted).toBe(false);
 });
 
 it("deletePersonErasesRowAndCascades", async () => {
@@ -115,60 +111,6 @@ it("deletePerson clears the confirmed row, not a duplicate tag value on another 
   expect(api.getGrid(file, 1).slice(1).filter((row) => row.length)).toEqual([
     ["Ada", "a@example.test", ws.people[1].id],
   ]);
-});
-
-async function trashFixture() {
-  const api = workbook();
-  const ws = await configured(api);
-  const sheet = ws.settings.tabs.logs;
-  await api.append(
-    file,
-    "WMT Logs",
-    [
-      ["Zoe", "", "", "trash", "", alice, ws.people[0].id, "", "2026-12-09"],
-      ["Ada", "", "", "live", "", bob, ws.people[1].id],
-    ],
-    "RAW",
-  );
-  return {
-    api,
-    ws,
-    sheet,
-    live: ["Ada", "", "", "live", "", bob, ws.people[1].id],
-  };
-}
-
-it("emptyTrashErasesDeletedRowsOnly: a sort just before the clear leaves live rows and keeps blank rows", async () => {
-  const { api, sheet, live } = await trashFixture();
-  const next = await ready(api);
-  const original = api.clearByMetadataIds.bind(api);
-  vi.spyOn(api, "clearByMetadataIds").mockImplementationOnce(async (...args) => {
-    api.sortSheet(file, sheet, 0);
-    return original(...args);
-  });
-  expect(await emptyTrash(api, file, next)).toEqual({
-    erased: 1,
-    conflicts: 0,
-  });
-  const grid = api.getGrid(file, sheet);
-  expect(grid).toHaveLength(3);
-  expect(grid.slice(1).filter((r) => r.length)).toEqual([live]);
-  expect(api.calls.filter((c) => c === "batch")).not.toHaveLength(0);
-});
-
-it("emptyTrash respects a Restore made before confirmation", async () => {
-  const { api, sheet } = await trashFixture();
-  const next = await ready(api);
-  const original = api.readByTag.bind(api);
-  vi.spyOn(api, "readByTag").mockImplementationOnce(async (...args) => {
-    api.setCell(file, sheet, 2, 8, "");
-    return original(...args);
-  });
-  expect(await emptyTrash(api, file, next)).toEqual({
-    erased: 0,
-    conflicts: 1,
-  });
-  expect(api.getGrid(file, sheet)[1][3]).toBe("trash");
 });
 
 it("deletePerson retried after a partial cascade completes it before clearing the contact", async () => {

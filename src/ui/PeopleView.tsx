@@ -10,7 +10,12 @@ export interface PeopleViewProps {
   workspace: Workspace;
   canEdit: boolean;
   onOpenPerson: (id: string) => void;
-  onAddPerson: (values: Record<string, string>) => unknown;
+  /** Opens the add-person form. */
+  onAddPerson: () => void;
+  /** Opens the People fields settings page. */
+  onOpenFields?: () => void;
+  /** Opens the Import view. */
+  onImport?: () => void;
 }
 
 interface RosterRow {
@@ -47,10 +52,8 @@ function roster(workspace: Workspace): RosterRow[] {
   }));
 }
 
-export function PeopleView({ workspace, canEdit, onOpenPerson, onAddPerson }: PeopleViewProps) {
+export function PeopleView({ workspace, canEdit, onOpenPerson, onAddPerson, onOpenFields, onImport }: PeopleViewProps) {
   const [search, setSearch] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState<Record<string, string>>({});
 
   const { mapping } = workspace.settings;
   const identity = [mapping.name, mapping.email, mapping.phone].filter(
@@ -68,19 +71,6 @@ export function PeopleView({ workspace, canEdit, onOpenPerson, onAddPerson }: Pe
     ),
   );
 
-  function submit(event: React.FormEvent) {
-    event.preventDefault();
-    const values = Object.fromEntries(
-      Object.entries(draft)
-        .map(([header, value]) => [header, value.trim()] as const)
-        .filter(([, value]) => value !== ""),
-    );
-    if (!values[mapping.name]) return;
-    void onAddPerson(values);
-    setDraft({});
-    setAdding(false);
-  }
-
   return (
     <section className="people-view">
       <header className="workbench-hero">
@@ -90,67 +80,35 @@ export function PeopleView({ workspace, canEdit, onOpenPerson, onAddPerson }: Pe
         </div>
         {canEdit && (
           <div className="hero-actions">
-            <button type="button" className="primary" onClick={() => setAdding((current) => !current)}>
+            {onOpenFields && (
+              <button type="button" className="text-link" onClick={onOpenFields}>
+                Fields
+              </button>
+            )}
+            <button type="button" className="primary" onClick={onAddPerson}>
               Add person
             </button>
           </div>
         )}
       </header>
 
-      {adding && canEdit && (
-        <form className="add-person" aria-label="Add person" onSubmit={submit}>
-          <label className="editor-field">
-            New person name
-            <input
-              required
-              value={draft[mapping.name] ?? ""}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                setDraft((current) => ({ ...current, [mapping.name]: value }));
-              }}
-            />
-          </label>
-          {mapping.email && (
-            <label className="editor-field">
-              New person email
-              <input
-                type="email"
-                value={draft[mapping.email] ?? ""}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setDraft((current) => ({ ...current, [mapping.email!]: value }));
-                }}
-              />
-            </label>
-          )}
-          {mapping.phone && (
-            <label className="editor-field">
-              New person phone
-              <input
-                value={draft[mapping.phone] ?? ""}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setDraft((current) => ({ ...current, [mapping.phone!]: value }));
-                }}
-              />
-            </label>
-          )}
-          <div className="form-actions">
-            <button type="submit" className="primary">
-              Save person
-            </button>
-            <button type="button" onClick={() => setAdding(false)}>
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
       {rows.length === 0 ? (
         <p className="empty-state">
-          No people yet. {canEdit
-            ? "To try the pilot, open Import and choose Load sample CSV, or add a fictional person."
-            : "Someone with edit access can add people."}
+          No people yet.{" "}
+          {canEdit ? (
+            <>
+              <button type="button" className="text-link" onClick={onAddPerson}>Add a person</button>
+              {onImport && (
+                <>
+                  {" or "}
+                  <button type="button" className="text-link" onClick={onImport}>import a CSV</button>
+                </>
+              )}
+              .
+            </>
+          ) : (
+            "Someone with edit access can add people."
+          )}
         </p>
       ) : (
         <>

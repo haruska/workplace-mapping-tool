@@ -6,6 +6,7 @@ import { createStore, type WmtStore } from "../sync/store";
 import { fakeGoogle, file, openWorkspace, workspaceOf } from "../ui/test-support";
 import { edgePath } from "./geometry";
 import { GraphView, type GraphActions } from "./GraphView";
+import type { Workspace } from "../model/types";
 import { graph, node, person, workspace } from "./test-fixtures";
 import { toFlow } from "./toFlow";
 
@@ -37,6 +38,7 @@ interface MockFlowProps {
       position?: { x: number; y: number };
     }>,
   ) => void;
+  onEdgesChange?: (changes: Array<{ id: string; type: "select"; selected: boolean }>) => void;
   onConnect?: (connection: { source: string | null; target: string | null }) => void;
   onNodeDragStop?: (
     event: unknown,
@@ -45,7 +47,11 @@ interface MockFlowProps {
   ) => void;
 }
 
-const flow = vi.hoisted(() => ({ props: null as MockFlowProps | null }));
+const flow = vi.hoisted(() => ({
+  props: null as MockFlowProps | null,
+  /** Edge IDs passed on every render, to catch an edge that blinks out. */
+  edgeRenders: [] as string[][],
+}));
 
 vi.mock("@xyflow/react", async () => {
   // The module mock factory is hoisted above static imports, so React itself
@@ -55,6 +61,7 @@ vi.mock("@xyflow/react", async () => {
   return {
     ReactFlow: (props: MockFlowProps) => {
       flow.props = props;
+      flow.edgeRenders.push((props.edges ?? []).map((edge) => edge.id));
       const rendered: ReactNode[] = (props.nodes ?? []).map((item) => {
         const Component = props.nodeTypes?.[item.type];
         if (!Component) return null;
@@ -71,6 +78,7 @@ vi.mock("@xyflow/react", async () => {
       return createElement("div", { "data-testid": "flow" }, rendered);
     },
     Background: Null,
+    ViewportPortal: ({ children }: { children?: ReactNode }) => children,
     Controls: Null,
     MiniMap: Null,
     BaseEdge: Null,
@@ -87,7 +95,18 @@ vi.mock("@xyflow/react", async () => {
 afterEach(() => {
   cleanup();
   flow.props = null;
+  flow.edgeRenders = [];
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+function edgeIds() {
+  return (flow.props?.edges ?? []).map((edge) => edge.id);
+}
 
 function Harness({
   store,
@@ -145,38 +164,51 @@ async function contacts() {
 }
 
 describe("GraphView", () => {
-  test("graphsListCreateRenameDelete", async () => {
+  test("new graph and edit graph pages create, rename, and delete", async () => {
     const { store, ws } = await contacts();
     render(<Harness store={store} />);
-    expect(await screen.findByRole("button", { name: ws.graphs[0].title })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: ws.graphs[0].title })).toBeTruthy();
+    expect(screen.queryByLabelText("Title")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("New graph title"), {
-      target: { value: "Campaign" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "New graph" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Campaign" } });
     fireEvent.click(screen.getByRole("button", { name: "Create graph" }));
-    expect(await screen.findByRole("button", { name: "Campaign" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Campaign" })).toBeTruthy();
 
-    await waitFor(() =>
-      expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Campaign"),
-    );
-    const title = screen.getByLabelText("Title");
-    fireEvent.change(title, { target: { value: "Renamed" } });
-    fireEvent.blur(title);
-    await waitFor(() =>
-      expect(workspaceOf(store).graphs.map((row) => row.title)).toContain("Renamed"),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit graph" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("heading", { name: "Renamed" })).toBeTruthy();
+    expect(workspaceOf(store).graphs.map((row) => row.title)).toContain("Renamed");
 
-    fireEvent.click(screen.getByRole("button", { name: "Renamed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit graph" }));
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Delete graph" }));
     confirm.mockRestore();
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Renamed" })).toBeNull(),
-    );
+    expect(await screen.findByRole("heading", { name: ws.graphs[0].title })).toBeTruthy();
     expect(
       workspaceOf(store).graphs.find((row) => row.title === "Renamed")?.deleted,
     ).toBe(true);
+  });
+
+  test("clicking a person shows a read-only panel that opens the person", () => {
+    const ws = workspace({
+      people: [person("p1", "Ada")],
+      graphs: [graph("g1", "Map")],
+      nodes: [node("n1", "g1", "p1", 0, 0)],
+    });
+    const onOpenPerson = vi.fn();
+    render(
+      <GraphView workspace={ws} canEdit={false} actions={stubActions()} onOpenPerson={onOpenPerson} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Ada" }));
+    expect(onOpenPerson).not.toHaveBeenCalled();
+    const panel = screen.getByRole("complementary", { name: "Selected person" });
+    expect(panel.querySelector("input, select, textarea")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open person" }));
+    expect(onOpenPerson).toHaveBeenCalledWith("p1");
   });
 
   test("samePersonOnTwoGraphsHasIndependentPositionsAndEdges", async () => {
@@ -199,7 +231,7 @@ describe("GraphView", () => {
     );
     expect(displayedNodes().find((item) => item.id === firstA)?.position).toEqual({ x: 10, y: 20 });
 
-    fireEvent.click(screen.getByRole("button", { name: "Second" }));
+    fireEvent.change(screen.getByLabelText("Switch graph"), { target: { value: second } });
     await waitFor(() =>
       expect(displayedNodes().map((item) => item.id).sort()).toEqual(
         [secondA, secondB].sort(),
@@ -335,6 +367,25 @@ describe("GraphView", () => {
     expect(actions.moveNode).toHaveBeenCalledWith("n1", 5, 6);
   });
 
+  test("everyone is shown and dragging an unplaced person saves a node", async () => {
+    const ws = workspace({
+      people: [person("p1", "Ada"), person("p2", "Grace")],
+      graphs: [graph("g1", "Map")],
+      nodes: [node("n1", "g1", "p1", 0, 0)],
+    });
+    const actions = stubActions();
+    render(<GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+
+    expect(displayedNodes().map((item) => item.id)).toEqual(["n1", "auto:p2"]);
+    act(() =>
+      flow.props?.onNodeDragStop?.({}, { id: "auto:p2", position: { x: 7, y: 8 } }, [
+        { id: "auto:p2", position: { x: 7, y: 8 } },
+      ]),
+    );
+    // The stub shares one mock across actions: exactly one call, an addNode.
+    expect(vi.mocked(actions.addNode).mock.calls).toEqual([["g1", "p2", 7, 8]]);
+  });
+
   test("viewerCannotDragOrDraw", async () => {
     const ws = workspace({
       people: [person("p1", "Ada")],
@@ -349,8 +400,8 @@ describe("GraphView", () => {
     expect(flow.props?.nodesDraggable).toBe(false);
     expect(flow.props?.nodesConnectable).toBe(false);
     expect(flow.props?.deleteKeyCode).toBeNull();
-    expect(screen.queryByRole("button", { name: "Place on graph" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete graph" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit graph" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New graph" })).toBeNull();
 
     act(() => flow.props?.onConnect?.({ source: "n1", target: "n2" }));
     expect(actions.addEdge).not.toHaveBeenCalled();
@@ -360,5 +411,133 @@ describe("GraphView", () => {
       ]),
     );
     expect(actions.moveNode).not.toHaveBeenCalled();
+  });
+
+  describe("keeps edits on screen while saving", () => {
+    const twoPeople = () =>
+      workspace({
+        people: [person("p1", "Ada"), person("p2", "Grace")],
+        graphs: [graph("g1", "Map")],
+        nodes: [node("n1", "g1", "p1", 0, 0), node("n2", "g1", "p2", 200, 0)],
+      });
+
+    test("a new edge is drawn at once, survives re-renders, and goes away if the write fails", async () => {
+      const ws = twoPeople();
+      const write = deferred<string | undefined>();
+      const actions = stubActions({ addEdge: vi.fn(() => write.promise) as GraphActions["addEdge"] });
+      const { rerender } = render(
+        <GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />,
+      );
+
+      act(() => flow.props?.onConnect?.({ source: "n1", target: "n2" }));
+      expect(edgeIds()).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(actions.addEdge).toHaveBeenCalledWith("g1", "n1", "n2", "solid", "directed"));
+      expect(edgeIds()).toHaveLength(1);
+      expect(edgeIds()[0]).toMatch(/^pending:/);
+
+      rerender(<GraphView workspace={{ ...ws }} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+      expect(edgeIds()).toHaveLength(1);
+
+      await act(async () => write.resolve(undefined));
+      expect(edgeIds()).toEqual([]);
+    });
+
+    test("connecting two unsaved people never drops the edge through the writes and re-reads", async () => {
+      const { store } = await contacts();
+      render(<Harness store={store} />);
+      await waitFor(() => expect(displayedNodes()).toHaveLength(2));
+      const [a, b] = displayedNodes().map((item) => item.id);
+      const before = displayedNodes().map((item) => item.position);
+      flow.edgeRenders = [];
+
+      act(() => flow.props?.onConnect?.({ source: a, target: b }));
+      act(() => (flow.props as { onPaneClick?: () => void }).onPaneClick?.());
+      await waitFor(() => expect(workspaceOf(store).edges).toHaveLength(1));
+      await waitFor(() => expect(edgeIds()).toEqual([workspaceOf(store).edges[0].id]));
+
+      const afterConnect = flow.edgeRenders.slice(1);
+      expect(afterConnect.every((ids) => ids.length === 1)).toBe(true);
+      // Saving the first person does not shift the second one's automatic spot.
+      expect(displayedNodes().map((item) => item.position)).toEqual(before);
+    });
+
+    test("a dragged node stays put until its move is saved", async () => {
+      const ws = twoPeople();
+      const write = deferred<undefined>();
+      const actions = stubActions({ moveNode: vi.fn(() => write.promise) as GraphActions["moveNode"] });
+      const { rerender } = render(
+        <GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />,
+      );
+
+      act(() =>
+        flow.props?.onNodeDragStop?.({}, { id: "n1", position: { x: 50, y: 60 } }, [
+          { id: "n1", position: { x: 50, y: 60 } },
+        ]),
+      );
+      rerender(<GraphView workspace={{ ...ws }} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+      expect(displayedNodes().find((item) => item.id === "n1")?.position).toEqual({ x: 50, y: 60 });
+
+      await act(async () => write.resolve(undefined));
+      // The stub saved nothing, so the sheet's position is what remains.
+      expect(displayedNodes().find((item) => item.id === "n1")?.position).toEqual({ x: 0, y: 0 });
+    });
+
+    test("an edge style change shows while it saves", async () => {
+      const ws = { ...twoPeople(), edges: [] as Workspace["edges"] };
+      ws.edges = [
+        {
+          id: "e1",
+          row: 2,
+          graphId: "g1",
+          fromNodeId: "n1",
+          toNodeId: "n2",
+          style: "solid",
+          direction: "directed",
+          dx: null,
+          dy: null,
+          deleted: false,
+        },
+      ];
+      const write = deferred<undefined>();
+      const actions = stubActions({ setEdgeStyle: vi.fn(() => write.promise) as GraphActions["setEdgeStyle"] });
+      render(<GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+
+      act(() => flow.props?.onEdgesChange?.([{ id: "e1", type: "select", selected: true }]));
+      expect(screen.getByRole("heading", { name: "Works with" })).toBeTruthy();
+      fireEvent.click(screen.getByLabelText("Friends"));
+      expect((screen.getByLabelText("Friends") as HTMLInputElement).checked).toBe(true);
+      expect(flow.props?.edges?.[0].data?.edge?.style).toBe("dashed");
+
+      await act(async () => write.resolve(undefined));
+      expect((screen.getByLabelText("Works with") as HTMLInputElement).checked).toBe(true);
+    });
+
+    test("connecting opens a relationship picker; the edge is saved with the choice", async () => {
+      const ws = { ...twoPeople(), graphs: [graph("g1", "Map", { solid: "Knows", dashed: "", dotted: "Mentors" })] };
+      const actions = stubActions({ addEdge: vi.fn(async () => "e9") as GraphActions["addEdge"] });
+      render(<GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+
+      act(() => flow.props?.onConnect?.({ source: "n1", target: "n2" }));
+      const picker = screen.getByRole("dialog", { name: "New connection" });
+      const options = [...picker.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+      expect(options.filter((input) => input.checked).map((input) => input.value)).toEqual([
+        "solid",
+        "directed",
+      ]);
+      expect(screen.queryByLabelText("Friends")).toBeNull();
+
+      fireEvent.click(screen.getByLabelText("Mentors"));
+      fireEvent.click(screen.getByLabelText("Two-way"));
+      expect(flow.props?.edges?.[0].data?.edge).toMatchObject({ style: "dotted", direction: "bidirected" });
+      expect(actions.addEdge).not.toHaveBeenCalled();
+
+      act(() => (flow.props as { onPaneClick?: () => void }).onPaneClick?.());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(flow.props?.edges?.[0].data?.edge).toMatchObject({ style: "dotted", direction: "bidirected" });
+      await waitFor(() =>
+        expect(actions.addEdge).toHaveBeenCalledWith("g1", "n1", "n2", "dotted", "bidirected"),
+      );
+    });
   });
 });

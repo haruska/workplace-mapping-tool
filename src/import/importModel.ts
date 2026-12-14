@@ -1,5 +1,6 @@
 // Pure CSV import planning: previews the rows an import would create or update.
 
+import { ASSESSMENT_LABELS, relationships } from "../graph/appearance";
 import { TAB_HEADERS } from "../model/parse";
 import type { Edge, Field, FieldType, Person, Workspace } from "../model/types";
 import type { ImportStep, LogDraft } from "../sync/store";
@@ -19,6 +20,7 @@ export type ImportField =
   | "personEmail"
   | "from"
   | "to"
+  | "relationship"
   | "style"
   | "direction";
 
@@ -50,6 +52,8 @@ export interface ImportPlan {
   creates: number;
   updates: number;
   errors: RowError[];
+  /** Rows that import, but not quite as written (for example an unknown relationship). */
+  warnings: RowError[];
   apply: ImportStep[];
   summary: ImportSummary;
   /** A short human description of each row the import will create or update. */
@@ -66,7 +70,7 @@ export const kindFields: Record<
     { name: "phone", label: "Phone" },
   ],
   logs: [
-    { name: "person", label: "Person" },
+    { name: "person", label: "Person (name or email)" },
     { name: "date", label: "Date" },
     { name: "organizer", label: "Organizer" },
     { name: "notes", label: "Notes" },
@@ -76,7 +80,8 @@ export const kindFields: Record<
   edges: [
     { name: "from", label: "From" },
     { name: "to", label: "To" },
-    { name: "style", label: "Style" },
+    { name: "relationship", label: "Relationship" },
+    { name: "style", label: "Style (legacy)" },
     { name: "direction", label: "Direction" },
   ],
 };
@@ -115,8 +120,10 @@ const synonyms: Record<ImportKind, Record<string, ImportField>> = {
     to: "to",
     target: "to",
     personb: "to",
-    type: "style",
-    relationship: "style",
+    type: "relationship",
+    relationship: "relationship",
+    relation: "relationship",
+    style: "style",
     direction: "direction",
   },
 };
@@ -247,7 +254,7 @@ function customColumns(
   const custom: CustomColumn[] = [];
   for (const [column, target] of columns.entries()) {
     if (kind === "edges" && (target.type === "column" || target.type === "newColumn"))
-      throw new Error("edges cannot import fields");
+      throw new Error("connections cannot import fields");
     if (target.type === "column") {
       const fields = kind === "people" ? ws.contactFields : ws.logFields;
       const field = fields.find((candidate) => candidate.header === target.header);
@@ -263,7 +270,7 @@ function customColumns(
         created: false,
       });
     } else if (target.type === "newColumn") {
-      if (kind === "edges") throw new Error("edges cannot import fields");
+      if (kind === "edges") throw new Error("connections cannot import fields");
       const header = target.header.trim();
       if (!header) throw new Error("new field needs a name");
       const reserved = kind === "people" ? ["WMT ID"] : TAB_HEADERS.logs;
@@ -289,6 +296,23 @@ function customColumns(
     }
   }
   return custom;
+}
+
+const MAX_DROPDOWN_OPTIONS = 12;
+
+/**
+ * A new People column whose values repeat among a few choices, such as
+ * Department or Shift, becomes a dropdown field so it forms groups.
+ */
+function inferDropdowns(custom: CustomColumn[], rows: string[][]) {
+  for (const column of custom) {
+    if (!column.created || column.fieldType !== "text") continue;
+    const cells = rows.map((row) => row[column.column]?.trim() ?? "").filter(Boolean);
+    const options = [...new Set(cells)];
+    if (options.length === 0 || options.length > MAX_DROPDOWN_OPTIONS || options.length === cells.length) continue;
+    column.fieldType = "select";
+    column.options = options;
+  }
 }
 
 function fieldColumn(columns: ColumnTarget[], name: ImportField) {
@@ -327,7 +351,7 @@ function validatePlan(
       throw new Error("the contact sheet has no phone column to update");
   }
   if (kind === "edges") {
-    if (!graphId) throw new Error("choose a graph for the imported edges");
+    if (!graphId) throw new Error("choose a graph for the imported connections");
     if (!ws.graphs.some((graph) => graph.id === graphId && !graph.deleted))
       throw new Error(`graph not found: ${graphId}`);
   }
@@ -548,7 +572,7 @@ function planPeople(
   columns: ColumnTarget[],
   custom: CustomColumn[],
   summary: ImportSummary,
-): Omit<ImportPlan, "kind" | "summary" | "proposed"> {
+): Omit<ImportPlan, "kind" | "summary" | "proposed" | "warnings"> & { warnings?: RowError[] } {
   const apply: ImportStep[] = [];
   const errors: RowError[] = [];
   const index = createPersonIndex(ws);
@@ -706,6 +730,7 @@ function withNewFields(
         where,
         header: column.header,
         type: column.fieldType,
+        ...(column.options.length ? { options: column.options } : {}),
       }),
     );
   return [...created, ...apply];
@@ -736,7 +761,7 @@ function planLogs(
   columns: ColumnTarget[],
   custom: CustomColumn[],
   summary: ImportSummary,
-): Omit<ImportPlan, "kind" | "summary" | "proposed"> {
+): Omit<ImportPlan, "kind" | "summary" | "proposed" | "warnings"> & { warnings?: RowError[] } {
   const apply: ImportStep[] = [];
   const errors: RowError[] = [];
   const index = createPersonIndex(ws);
@@ -839,7 +864,7 @@ function planLogs(
     const assessmentCell = cellAt(row, assessmentColumn);
     let assessment: LogDraft["assessment"] = null;
     if (assessmentCell) {
-      const parsed = Number(assessmentCell);
+      const parsed = parseAssessment(assessmentCell);
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 5) {
         errors.push({
           row: rowNumber,
@@ -890,6 +915,23 @@ function planLogs(
     errors,
     apply: withNewFields("logs", custom, usedNewFields, apply),
   };
+}
+
+/** 1 to 5, or one of the assessment labels such as "Supporter". */
+function parseAssessment(cell: string): number {
+  const byLabel = Object.entries(ASSESSMENT_LABELS).find(
+    ([, label]) => label.toLowerCase() === cell.trim().toLowerCase(),
+  );
+  return byLabel ? Number(byLabel[0]) : Number(cell);
+}
+
+/** The style of a graph relationship named in the cell, or null for an unknown name. */
+function relationshipStyle(cell: string, graph: Workspace["graphs"][number]): Edge["style"] | null {
+  const key = cell.trim().toLowerCase();
+  return (
+    relationships(graph).find((relationship) => relationship.name.toLowerCase() === key)
+      ?.style ?? null
+  );
 }
 
 function parseStyle(cell: string, graph: Workspace["graphs"][number]): Edge["style"] | null {
@@ -944,13 +986,16 @@ function planEdges(
   columns: ColumnTarget[],
   graphId: string,
   summary: ImportSummary,
-): Omit<ImportPlan, "kind" | "summary" | "proposed"> {
+): Omit<ImportPlan, "kind" | "summary" | "proposed" | "warnings"> & { warnings?: RowError[] } {
   const graph = ws.graphs.find(
     (candidate) => candidate.id === graphId && !candidate.deleted,
   );
   if (!graph) throw new Error(`graph not found: ${graphId}`);
   const apply: ImportStep[] = [];
   const errors: RowError[] = [];
+  const warnings: RowError[] = [];
+  const firstStyle = relationships(graph)[0]?.style ?? "solid";
+  const relationshipColumn = fieldColumn(columns, "relationship");
   const index = createPersonIndex(ws);
   const fromColumn = fieldColumn(columns, "from");
   const toColumn = fieldColumn(columns, "to");
@@ -1017,9 +1062,19 @@ function planEdges(
       });
       continue;
     }
+    const relationshipCell = cellAt(row, relationshipColumn);
     const styleCell = cellAt(row, styleColumn);
-    const style =
-      styleCell === "" ? "solid" : parseStyle(styleCell, graph);
+    let style: Edge["style"] | null = firstStyle;
+    if (relationshipCell) {
+      style = relationshipStyle(relationshipCell, graph);
+      if (style === null) {
+        style = firstStyle;
+        warnings.push({
+          row: rowNumber,
+          message: `unknown relationship "${relationshipCell}", imported as ${relationships(graph)[0]?.name ?? "the first relationship"}`,
+        });
+      }
+    } else if (styleCell) style = parseStyle(styleCell, graph);
     if (style === null) {
       errors.push({
         row: rowNumber,
@@ -1074,7 +1129,7 @@ function planEdges(
 
   summary.nodesCreated = newNodes;
   summary.edgesCreated = creates;
-  return { creates, updates: 0, errors, apply };
+  return { creates, updates: 0, errors, warnings, apply };
 }
 
 function describeStep(ws: Workspace, step: ImportStep): string {
@@ -1089,11 +1144,13 @@ function describeStep(ws: Workspace, step: ImportStep): string {
         step.id.slice(0, 8)
       }`;
     case "addLog":
-      return `New log: ${step.log.date}`;
+      return `New conversation: ${
+        ws.people.find((person) => person.id === step.log.personId)?.name ?? "person"
+      } on ${step.log.date}`;
     case "addNode":
-      return "Add a node to the graph";
+      return `Place ${ws.people.find((person) => person.id === step.subjectId)?.name ?? "person"} on the graph`;
     case "addEdge":
-      return "New edge";
+      return "New connection";
   }
 }
 
@@ -1111,6 +1168,7 @@ export function planImport(
     columns,
     opts.graphId,
   );
+  if (kind === "people") inferDropdowns(custom, table.rows);
   const summary: ImportSummary = {
     peopleCreated: 0,
     peopleUpdated: 0,
@@ -1131,6 +1189,7 @@ export function planImport(
   return {
     kind,
     ...planned,
+    warnings: planned.warnings ?? [],
     summary,
     proposed: planned.apply.map((step) => describeStep(ws, step)),
   };
@@ -1144,10 +1203,10 @@ export function summaryLines(kind: ImportKind, summary: ImportSummary): string[]
           `People updated: ${summary.peopleUpdated}`,
         ]
       : kind === "logs"
-        ? [`Logs created: ${summary.logsCreated}`]
+        ? [`Conversations created: ${summary.logsCreated}`]
         : [
-            `Nodes added: ${summary.nodesCreated}`,
-            `Edges created: ${summary.edgesCreated}`,
+            `People placed on the graph: ${summary.nodesCreated}`,
+            `Connections created: ${summary.edgesCreated}`,
           ];
   if (summary.fieldsCreated > 0)
     lines.push(`Fields created: ${summary.fieldsCreated}`);
@@ -1190,9 +1249,47 @@ export function importedMessage(plan: ImportPlan): string {
   };
   add(summary.peopleCreated, "person", "people", "created");
   add(summary.peopleUpdated, "person", "people", "updated");
-  add(summary.logsCreated, "log", "logs", "created");
-  add(summary.nodesCreated, "node", "nodes", "added");
-  add(summary.edgesCreated, "edge", "edges", "created");
+  add(summary.logsCreated, "conversation", "conversations", "created");
+  add(summary.edgesCreated, "connection", "connections", "created");
   add(summary.fieldsCreated, "field", "fields", "created");
   return parts.length ? `Imported: ${parts.join(", ")}` : "Nothing to import.";
+}
+
+export const NEW_GRAPH_ID = "import:new-graph";
+export const NEW_GRAPH_TITLE = "Workplace";
+
+/**
+ * The graph connections import into. With no graphs, previews against a "Workplace" graph that
+ * is created when the import runs; retargetGraph then points the plan at the real graph.
+ */
+export function importGraph(
+  ws: Workspace,
+  graphId: string,
+): { workspace: Workspace; graphId: string; creates: boolean } {
+  const live = ws.graphs.filter((graph) => !graph.deleted);
+  if (live.some((graph) => graph.id === graphId)) return { workspace: ws, graphId, creates: false };
+  if (live.length > 0) return { workspace: ws, graphId: live[0].id, creates: false };
+  const placeholder = {
+    id: NEW_GRAPH_ID,
+    row: 0,
+    title: NEW_GRAPH_TITLE,
+    solid: "",
+    dashed: "",
+    dotted: "",
+    colorBy: null,
+    shapeBy: null,
+    deleted: false,
+  };
+  return {
+    workspace: { ...ws, graphs: [...ws.graphs, placeholder] },
+    graphId: NEW_GRAPH_ID,
+    creates: true,
+  };
+}
+
+/** The plan's steps with every reference to one graph ID moved to another. */
+export function retargetGraph(steps: readonly ImportStep[], from: string, to: string): ImportStep[] {
+  return steps.map((step) =>
+    "graphId" in step && step.graphId === from ? { ...step, graphId: to } : step,
+  );
 }

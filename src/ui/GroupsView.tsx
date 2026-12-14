@@ -1,327 +1,166 @@
-import { useEffect, useState, type FormEvent } from "react";
-import type { Group, GroupType, Shape, Workspace } from "../model/types";
-import type { WmtStore } from "../sync/store";
-
-export type GroupsActions = Pick<
-  WmtStore["actions"],
-  | "addGroup"
-  | "renameGroup"
-  | "setGroupType"
-  | "deleteGroup"
-  | "addGroupType"
-  | "editGroupType"
-  | "removeGroupType"
->;
+import { useState } from "react";
+import { ASSESSMENT_COLORS, ASSESSMENT_LABELS, ASSESSMENT_LEVELS } from "../graph/appearance";
+import { derivedGroups, personSummaries, type DerivedGroup, type PersonSummary } from "../model/groups";
+import type { Workspace } from "../model/types";
 
 export interface GroupsViewProps {
   workspace: Workspace;
-  canEdit: boolean;
-  actions: GroupsActions;
+  onOpenPerson: (id: string) => void;
+  /** Opens the Fields page, where grouping fields are chosen. */
+  onOpenFields?: () => void;
 }
 
-const SHAPES: Array<{ value: Shape; label: string }> = [
-  { value: "rectangle", label: "Rectangle" },
-  { value: "ellipse", label: "Ellipse" },
-  { value: "diamond", label: "Diamond" },
-];
-
-export function GroupsView({ workspace, canEdit, actions }: GroupsViewProps) {
-  const groups = workspace.groups.filter((group) => !group.deleted);
-  const types = workspace.settings.groupTypes;
-  const [name, setName] = useState("");
-  const [typeId, setTypeId] = useState(
-    () => workspace.settings.groupTypes[0]?.id ?? "",
-  );
-  const [typeName, setTypeName] = useState("");
-  const [typeShape, setTypeShape] = useState<Shape>("rectangle");
-  const selectedType = types.some((type) => type.id === typeId)
-    ? typeId
-    : (types[0]?.id ?? "");
-
-  function addGroup(event: FormEvent) {
-    event.preventDefault();
-    if (name.trim() === "" || selectedType === "") return;
-    void actions.addGroup(name, selectedType);
-    setName("");
+function breakdown(group: DerivedGroup, summaries: Map<string, PersonSummary>) {
+  const counts = new Map<number | "none", number>();
+  for (const person of group.members) {
+    const level = summaries.get(person.id)?.assessment ?? "none";
+    counts.set(level, (counts.get(level) ?? 0) + 1);
   }
+  return [
+    ...ASSESSMENT_LEVELS.map((level) => ({
+      key: String(level),
+      label: ASSESSMENT_LABELS[level],
+      color: ASSESSMENT_COLORS[level],
+      count: counts.get(level) ?? 0,
+    })),
+    { key: "none", label: "Not assessed", color: ASSESSMENT_COLORS.none, count: counts.get("none") ?? 0 },
+  ].filter((entry) => entry.count > 0);
+}
 
-  function addType(event: FormEvent) {
-    event.preventDefault();
-    if (typeName.trim() === "") return;
-    void actions.addGroupType(typeName, typeShape);
-    setTypeName("");
-    setTypeShape("rectangle");
+/** Read-only groups derived from select and multiselect People fields. */
+export function GroupsView({ workspace, onOpenPerson, onOpenFields }: GroupsViewProps) {
+  const [open, setOpen] = useState<{ field: string; name: string } | null>(null);
+  const [tab, setTab] = useState<string | null>(null);
+  const sections = derivedGroups(workspace);
+  const shown = sections.find((section) => section.field.header === tab) ?? sections[0];
+  const summaries = personSummaries(workspace);
+  const saved = workspace.groups.filter((group) => !group.deleted);
+  const group = open
+    ? sections.find((section) => section.field.header === open.field)?.groups.find((item) => item.name === open.name)
+    : undefined;
+
+  if (group) {
+    return (
+      <section className="groups-view">
+        <button type="button" className="text-link back-link" onClick={() => setOpen(null)}>
+          ← Back to Groups
+        </button>
+        <header className="workbench-hero">
+          <div>
+            <h2>{group.name}</h2>
+            <p>
+              {group.field} · {group.members.length} {group.members.length === 1 ? "person" : "people"}
+            </p>
+          </div>
+        </header>
+        {group.members.length === 0 ? (
+          <p className="empty-state">No one has this value yet.</p>
+        ) : (
+          <table className="group-members">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Assessment</th>
+                <th scope="col">Last conversation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.members.map((person) => {
+                const summary = summaries.get(person.id);
+                return (
+                  <tr key={person.id}>
+                    <td>
+                      <button type="button" className="text-link" onClick={() => onOpenPerson(person.id)}>
+                        {person.name}
+                      </button>
+                    </td>
+                    <td>{summary?.assessment ? ASSESSMENT_LABELS[summary.assessment] : "Not assessed"}</td>
+                    <td>{summary?.lastContact ?? "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
+    );
   }
 
   return (
     <section className="groups-view">
       <header className="workbench-hero">
         <div>
-          <p className="eyebrow">GROUPS</p>
           <h2>Groups</h2>
-          <p>
-            Represent departments, shifts, and committees as nodes on your graphs.
-          </p>
         </div>
+        {onOpenFields && (
+          <div className="hero-actions">
+            <button type="button" className="text-link" onClick={onOpenFields}>
+              Fields
+            </button>
+          </div>
+        )}
       </header>
 
-      <div className="groups-columns">
-        <section>
-          <h3>Groups</h3>
-          {groups.length === 0 ? (
-            <p className="empty-state">
-              No groups yet.{canEdit ? " Add one below." : " An editor can add groups."}
-            </p>
-          ) : (
-            <ul className="group-list">
-              {groups.map((group) => (
-                <GroupRow
-                  key={group.id}
-                  group={group}
-                  types={types}
-                  canEdit={canEdit}
-                  onRename={(value) => actions.renameGroup(group.id, value)}
-                  onType={(value) => actions.setGroupType(group.id, value)}
-                  onDelete={() => actions.deleteGroup(group.id)}
-                />
-              ))}
-            </ul>
-          )}
-          {canEdit && (
-            <form className="group-add" onSubmit={addGroup}>
-              <label className="editor-field">
-                New group name
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.currentTarget.value)}
-                />
-              </label>
-              <label className="editor-field">
-                New group type
-                <select
-                  value={selectedType}
-                  onChange={(event) => setTypeId(event.currentTarget.value)}
-                >
-                  {types.map((type) => (
-                    <option key={type.id} value={type.id}>
-                      {type.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="submit"
-                className="primary"
-                disabled={name.trim() === "" || selectedType === ""}
-              >
-                Add group
-              </button>
-            </form>
-          )}
-        </section>
+      {sections.length === 0 && (
+        <p className="empty-state">
+          No groups yet. Groups come from People fields like Department or Shift.
+        </p>
+      )}
 
-        <section>
-          <h3>Group types</h3>
-          {types.length === 0 ? (
-            <p className="empty-state">No group types yet.</p>
-          ) : (
-            <ul className="group-type-list">
-              {types.map((type) => (
-                <GroupTypeRow
-                  key={type.id}
-                  type={type}
-                  canEdit={canEdit}
-                  onSave={(changes) => actions.editGroupType(type.id, changes)}
-                  onDelete={() => actions.removeGroupType(type.id)}
-                />
-              ))}
-            </ul>
-          )}
-          {canEdit && (
-            <form className="group-add" onSubmit={addType}>
-              <label className="editor-field">
-                New type name
-                <input
-                  value={typeName}
-                  onChange={(event) => setTypeName(event.currentTarget.value)}
-                />
-              </label>
-              <label className="editor-field">
-                New type shape
-                <select
-                  value={typeShape}
-                  onChange={(event) =>
-                    setTypeShape(event.currentTarget.value as Shape)
-                  }
+      {sections.length > 0 && (
+        <nav className="group-tabs" aria-label="Group by">
+          {sections.map((section) => (
+            <button
+              key={section.field.header}
+              type="button"
+              aria-current={section === shown ? "page" : undefined}
+              onClick={() => setTab(section.field.header)}
+            >
+              {section.field.header}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {shown && [shown].map((section) => (
+        <section className="group-section" key={section.field.header}>
+          <ul className="group-cards">
+            {section.groups.map((item) => (
+              <li key={item.name}>
+                <button
+                  type="button"
+                  className="group-card"
+                  onClick={() => setOpen({ field: section.field.header, name: item.name })}
                 >
-                  {SHAPES.map((shape) => (
-                    <option key={shape.value} value={shape.value}>
-                      {shape.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="submit"
-                className="primary"
-                disabled={typeName.trim() === ""}
-              >
-                Add group type
-              </button>
-            </form>
-          )}
+                  <strong>{item.name}</strong>
+                  <span>
+                    {item.members.length} {item.members.length === 1 ? "person" : "people"}
+                  </span>
+                  <span className="group-breakdown">
+                    {breakdown(item, summaries).map((entry) => (
+                      <span key={entry.key} title={entry.label}>
+                        <i style={{ background: entry.color }} aria-hidden="true" />
+                        {entry.count} {entry.label}
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
-      </div>
+      ))}
+
+      {saved.length > 0 && (
+        <section className="group-section">
+          <h3>Saved groups</h3>
+          <ul className="group-saved">
+            {saved.map((item) => (
+              <li key={item.id}>{item.name}</li>
+            ))}
+          </ul>
+        </section>
+      )}
     </section>
-  );
-}
-
-function GroupRow({
-  group,
-  types,
-  canEdit,
-  onRename,
-  onType,
-  onDelete,
-}: {
-  group: Group;
-  types: GroupType[];
-  canEdit: boolean;
-  onRename: (name: string) => unknown;
-  onType: (typeId: string) => unknown;
-  onDelete: () => unknown;
-}) {
-  return (
-    <li>
-      <label className="editor-field">
-        Group name
-        <input
-          aria-label={`Group name: ${group.name}`}
-          key={group.name}
-          defaultValue={group.name}
-          disabled={!canEdit}
-          onBlur={(event) => {
-            const value = event.currentTarget.value.trim();
-            if (value && value !== group.name) void onRename(value);
-          }}
-        />
-      </label>
-      <label className="editor-field">
-        Group type
-        <select
-          aria-label={`Group type: ${group.name}`}
-          value={group.typeId}
-          disabled={!canEdit}
-          onChange={(event) => void onType(event.currentTarget.value)}
-        >
-          {types.map((type) => (
-            <option key={type.id} value={type.id}>
-              {type.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {canEdit && (
-        <button
-          type="button"
-          className="danger"
-          aria-label={`Delete group: ${group.name}`}
-          onClick={() => {
-            if (window.confirm(`Delete the group "${group.name}"?`)) void onDelete();
-          }}
-        >
-          Delete
-        </button>
-      )}
-    </li>
-  );
-}
-
-function GroupTypeRow({
-  type,
-  canEdit,
-  onSave,
-  onDelete,
-}: {
-  type: GroupType;
-  canEdit: boolean;
-  onSave: (changes: { name?: string; shape?: Shape }) => Promise<unknown>;
-  onDelete: () => unknown;
-}) {
-  const [name, setName] = useState(type.name);
-  const [shape, setShape] = useState(type.shape);
-  const [dirty, setDirty] = useState<{ name?: boolean; shape?: boolean }>({});
-
-  // A teammate's change to a field this form has not touched replaces its draft.
-  useEffect(() => {
-    if (!dirty.name) setName(type.name);
-  }, [type.name, dirty.name]);
-  useEffect(() => {
-    if (!dirty.shape) setShape(type.shape);
-  }, [type.shape, dirty.shape]);
-
-  function save() {
-    const changes: { name?: string; shape?: Shape } = {};
-    if (name.trim() !== type.name) changes.name = name;
-    if (shape !== type.shape) changes.shape = shape;
-    if (Object.keys(changes).length === 0) return;
-    void onSave(changes).then(() => setDirty({}), () => undefined);
-  }
-
-  return (
-    <li>
-      <label className="editor-field">
-        Type name
-        <input
-          aria-label={`Type name: ${type.name}`}
-          value={name}
-          disabled={!canEdit}
-          onChange={(event) => {
-            setDirty((current) => ({ ...current, name: true }));
-            setName(event.currentTarget.value);
-          }}
-        />
-      </label>
-      <label className="editor-field">
-        Shape
-        <select
-          aria-label={`Shape: ${type.name}`}
-          value={shape}
-          disabled={!canEdit}
-          onChange={(event) => {
-            setDirty((current) => ({ ...current, shape: true }));
-            setShape(event.currentTarget.value as Shape);
-          }}
-        >
-          {SHAPES.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {canEdit && (
-        <>
-          <button
-            type="button"
-            disabled={name.trim() === ""}
-            onClick={save}
-          >
-            Save type
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              if (window.confirm(`Remove the group type "${type.name}"?`)) {
-                void onDelete();
-              }
-            }}
-          >
-            Remove type
-          </button>
-        </>
-      )}
-    </li>
   );
 }

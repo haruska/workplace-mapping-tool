@@ -1,3 +1,4 @@
+import { parseFieldGroupId } from "../model/fieldGroup";
 import { selectedOptions } from "../model/fields";
 import type {
   Field,
@@ -139,6 +140,7 @@ export function nodeAppearance(
     );
     return { color: GROUP_COLOR, shape: type?.shape ?? UNSHAPED };
   }
+  if (parseFieldGroupId(subjectId)) return { color: GROUP_COLOR, shape: "ellipse" };
   const person = workspace.people.find((candidate) => candidate.id === subjectId);
   if (!person) return { color: UNCOLORED, shape: UNSHAPED };
   return {
@@ -147,16 +149,52 @@ export function nodeAppearance(
   };
 }
 
+export type LineStyle = "solid" | "dashed" | "dotted";
+export const LINE_STYLES: readonly LineStyle[] = ["solid", "dashed", "dotted"];
+
+/** A new graph's relationships, one per line style. */
+export const DEFAULT_RELATIONSHIPS: Record<LineStyle, string> = {
+  solid: "Works with",
+  dashed: "Friends",
+  dotted: "Influences",
+};
+
+/**
+ * A graph's named relationships, stored in its Solid/Dashed/Dotted means columns. A graph
+ * that never named any uses the defaults; a blank name otherwise means that style is unused.
+ */
+export function relationships(graph: Graph): Array<{ style: LineStyle; name: string }> {
+  const named = LINE_STYLES.some((style) => graph[style].trim() !== "");
+  return LINE_STYLES.flatMap((style) => {
+    const name = named ? graph[style].trim() : DEFAULT_RELATIONSHIPS[style];
+    return name ? [{ style, name }] : [];
+  });
+}
+
+/** The relationship an edge of this style shows; an unnamed style keeps a plain label. */
+export function relationshipName(graph: Graph, style: LineStyle): string {
+  return (
+    relationships(graph).find((relationship) => relationship.style === style)?.name ??
+    `${style[0].toUpperCase()}${style.slice(1)} line`
+  );
+}
+
 export interface LegendData {
-  lines: Array<{ style: "solid" | "dashed" | "dotted"; label: string }>;
+  /** Relationships used by at least one edge on this graph. */
+  lines: Array<{ style: LineStyle; label: string }>;
   colors: Array<{ label: string; color: string }>;
   shapes: Array<{ label: string; shape: Shape }>;
 }
 
 export function legend(workspace: Workspace, graph: Graph): LegendData {
-  const lines = (["solid", "dashed", "dotted"] as const).map((style) => ({
+  const used = new Set(
+    workspace.edges
+      .filter((edge) => !edge.deleted && edge.graphId === graph.id)
+      .map((edge) => edge.style),
+  );
+  const lines = LINE_STYLES.filter((style) => used.has(style)).map((style) => ({
     style,
-    label: graph[style].trim() || style[0].toUpperCase() + style.slice(1),
+    label: relationshipName(graph, style),
   }));
 
   const colors: LegendData["colors"] = [];

@@ -34,6 +34,8 @@ export interface Settings {
   multiselectOptions?: Record<string, string[]>;
   /** Rows that already have a WMT ID but no permanent tag; WMT stops retrying them. */
   tagFallbacks?: string[];
+  /** Select or multiselect People fields that are not used as groups. */
+  groupingOff?: string[];
 }
 
 export interface RowTag {

@@ -4,6 +4,7 @@ import type { RowTag } from "../model/types";
 import {
   GoogleApiError,
   type ColumnInfo,
+  type CreatedSpreadsheet,
   type Discovery,
   type TagWrite,
   type TagIdWrite,
@@ -475,6 +476,25 @@ export class FakeGoogle implements GoogleApi {
 
   beforeNextWrite(fn: () => void): void {
     this.beforeWrite.push(fn);
+  }
+
+  /** Number of spreadsheets created through `createSpreadsheet`. */
+  created = 0;
+  /** When set, the next `createSpreadsheet` call rejects with this error. */
+  failNextCreate: Error | null = null;
+
+  async createSpreadsheet(title: string, sheetTitle: string, headers: string[]): Promise<CreatedSpreadsheet> {
+    this.calls.push("createSpreadsheet");
+    if (this.failNextCreate) {
+      const error = this.failNextCreate;
+      this.failNextCreate = null;
+      throw error;
+    }
+    this.created += 1;
+    const id = `created-${this.created}`;
+    this.addFile({ id, name: title });
+    const sheetId = this.addSheet(id, { title: sheetTitle, grid: [[...headers]] });
+    return { id, sheetId };
   }
 
   async file(id: string): Promise<{ name: string; canEdit: boolean }> {

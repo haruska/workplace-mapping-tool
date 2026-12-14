@@ -124,7 +124,7 @@ export async function pickSpreadsheet(
   if (picker.DocsViewMode) view.setMode?.(picker.DocsViewMode.LIST);
   if (options.fileId !== undefined) {
     if (typeof view.setFileIds !== "function") {
-      throw new Error("This Google Picker cannot find a sheet by link. Use Browse Google Drive and select your copy.");
+      throw new Error("This Google Picker cannot find a sheet by link. Use Browse Drive and select your Sheet.");
     }
     view.setFileIds(options.fileId);
   }

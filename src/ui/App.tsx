@@ -6,12 +6,14 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { GoogleApi } from "../google/api";
+import { ArrowLeftRight, Link, LogOut, Network, Upload, Users, UsersRound, X, type LucideIcon } from "lucide-react";
+import { GoogleApiError, type GoogleApi } from "../google/api";
 import { GraphView } from "../graph/GraphView";
 import { createAuth, ReauthRequiredError, type Auth, type AuthState } from "../google/auth";
 import { createHttpApi, type TokenProvider } from "../google/http";
 import { isSpreadsheetId, pickSpreadsheet, spreadsheetIdFromUrl, WRONG_SPREADSHEET } from "../google/picker";
-import type { ContactMapping, FieldType } from "../model/types";
+import type { ContactMapping } from "../model/types";
+import { setupWorkbook } from "../sync/connect";
 import { createStore, type WmtStore } from "../sync/store";
 import { watchChanges } from "../sync/watch";
 import { Connect, type SetupContact } from "./Connect";
@@ -21,10 +23,12 @@ import { Landing } from "./Landing";
 import { NeedsAttention } from "./NeedsAttention";
 import { PeopleView } from "./PeopleView";
 import { PersonPanel } from "./PersonPanel";
-import { TrashView } from "./TrashView";
+import { PersonForm } from "./PersonForm";
+import { FieldsPage } from "./FieldsPage";
+import { lastSheet, lastView } from "./session";
 import "./App.css";
 
-export type AppView = "landing" | "connect" | "people" | "graphs" | "groups" | "trash" | "import";
+export type AppView = "landing" | "connect" | "people" | "fields" | "graphs" | "groups" | "import";
 type WorkspaceView = Exclude<AppView, "landing" | "connect">;
 
 export interface AppProps {
@@ -44,15 +48,27 @@ const VIEWS: Array<[WorkspaceView, string]> = [
   ["people", "People"],
   ["graphs", "Graphs"],
   ["groups", "Groups"],
-  ["trash", "Trash"],
   ["import", "Import"],
 ];
+
+const VIEW_ICONS: Partial<Record<WorkspaceView, LucideIcon>> = {
+  people: Users,
+  graphs: Network,
+  groups: UsersRound,
+  import: Upload,
+};
+
+function ViewIcon({ view }: { view: WorkspaceView }) {
+  const Icon = VIEW_ICONS[view];
+  return Icon ? <Icon size={16} aria-hidden="true" /> : null;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 const COPY_REQUIRED = "That is the Juniper Hotel template. Make your own copy in Google Drive and select the copy instead.";
+const BLANK_HEADERS = { name: "Name", email: "Email", phone: "Phone" } as const;
 
 export function App({
   auth: providedAuth,
@@ -84,10 +100,17 @@ export function App({
     needsReauth: false,
     expiresAt: null,
   });
-  const [fileId, setFileId] = useState<string>();
+  // Reopen the last Sheet after sign-in, unless a shared link names another.
+  const [fileId, setFileId] = useState<string | undefined>(() => {
+    const remembered = lastSheet.get()?.id;
+    const linked = new URLSearchParams(window.location.search).get("sheet");
+    return isSpreadsheetId(linked) && linked !== remembered ? undefined : remembered;
+  });
   const [store, setStore] = useState<WmtStore>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  /** A Sheet this app created whose setup has not finished; retries reuse it. */
+  const [createdId, setCreatedId] = useState<string>();
   const [sheetUrl, setSheetUrl] = useState(() => {
     const id = new URLSearchParams(window.location.search).get("sheet");
     return isSpreadsheetId(id) ? `https://docs.google.com/spreadsheets/d/${id}/edit` : "";
@@ -95,14 +118,28 @@ export function App({
 
   useEffect(() => auth.onChange(setAuthState), [auth]);
 
+  const signedIn = authState.signedIn;
   useEffect(() => {
-    if (!fileId) {
+    if (!fileId || !signedIn) {
       setStore(undefined);
       return;
     }
     const created = createStore(api, fileId);
     setStore(created);
-    void created.actions.reload();
+    void created.actions.reload().then(async () => {
+      if (created.get().status !== "error") return;
+      // Forget a Sheet this account can no longer open (deleted, unshared, or
+      // another Google account) and return to the connect screen.
+      try {
+        await api.file(fileId);
+      } catch (reason) {
+        if (reason instanceof GoogleApiError && [403, 404].includes(reason.status)) {
+          if (lastSheet.get()?.id === fileId) lastSheet.set(undefined);
+          setFileId(undefined);
+          setError("Couldn't open your last Sheet. Choose it again or create a new one.");
+        }
+      }
+    });
     return watchChanges(api, fileId, () => created.actions.reload(), {
       // Sharing changes do not move the file's change marker, so reload when the
       // sheet's edit permission differs from what this store last loaded.
@@ -113,13 +150,21 @@ export function App({
         }
       },
     });
-  }, [api, fileId]);
+  }, [api, fileId, signedIn]);
+
+  function openSheet(id: string, title?: string) {
+    lastSheet.set({ id, ...(title ? { title } : {}) });
+    lastView.set(undefined);
+    setFileId(id);
+  }
 
   async function chooseFile(focusByUrl: boolean) {
     if (busy) return;
     const expectedId = focusByUrl ? spreadsheetIdFromUrl(sheetUrl) : undefined;
     if (focusByUrl && !expectedId) {
-      setError("Copy the URL from your spreadsheet in Google Sheets, or choose Browse Google Drive.");
+      setError(sheetUrl.trim()
+        ? "That isn't a Google Sheets link. Copy it from the Sheet's address bar, or use Browse Drive."
+        : "Paste a Google Sheets link, or use Browse Drive.");
       return;
     }
     if (expectedId && expectedId === templateId) {
@@ -133,17 +178,44 @@ export function App({
       const picked = await pick(token, expectedId ? { fileId: expectedId } : {});
       if (!picked) {
         if (expectedId) {
-          setError("If your copy did not appear, check that this Google account can open it, then try Browse Google Drive.");
+          setError("If your Sheet did not appear, check that this Google account can open it, then try Browse Drive.");
         }
       } else if (expectedId && picked.id !== expectedId) {
         setError(WRONG_SPREADSHEET);
       } else if (picked.id === templateId) {
         setError(COPY_REQUIRED);
       } else {
-        setFileId(picked.id);
+        openSheet(picked.id, picked.name);
       }
     } catch (reason) {
       if (!(reason instanceof ReauthRequiredError)) setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createSheet(title: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      let id = createdId;
+      let sheetId: number | undefined;
+      if (id === undefined) {
+        const created = await api.createSpreadsheet(title, "Contacts", Object.values(BLANK_HEADERS));
+        id = created.id;
+        sheetId = created.sheetId;
+        setCreatedId(id);
+      }
+      // On a retry the Contacts tab already exists; setup finds or finishes it.
+      sheetId ??= (await api.sheets(id)).find((sheet) => sheet.title === "Contacts")?.sheetId ?? 0;
+      await setupWorkbook(api, id, { sheetId, mapping: { ...BLANK_HEADERS } });
+      setCreatedId(undefined);
+      openSheet(id, title);
+    } catch (reason) {
+      if (!(reason instanceof ReauthRequiredError)) {
+        setError(`Couldn't create the Sheet. Try again. (${errorMessage(reason)})`);
+      }
     } finally {
       setBusy(false);
     }
@@ -163,19 +235,27 @@ export function App({
   }
 
   async function continueAuth() {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
     try {
       await auth.reauthorize();
       if (store) await store.actions.reload();
     } catch (reason) {
       setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
     }
   }
 
   function signOut() {
     auth.signOut();
-    setFileId(undefined);
+    // The remembered Sheet is not sensitive and reopens at the next sign-in.
+    lastView.set(undefined);
+    setFileId(lastSheet.get()?.id);
     setStore(undefined);
     setSheetUrl("");
+    setCreatedId(undefined);
     setError(undefined);
   }
 
@@ -183,31 +263,22 @@ export function App({
 
   return (
     <div className="app-shell">
-      {authState.needsReauth && (
-        <div className="banner banner-warning" role="alert">
-          <span>Google needs you to sign in again to keep using this sheet.</span>
-          <button type="button" onClick={() => void continueAuth()}>
-            Continue
-          </button>
-        </div>
-      )}
       {error && (
         <div className="banner banner-error" role="alert">
           {error}
         </div>
       )}
-      {!authState.signedIn || fileId === undefined ? (
+      {authState.needsReauth ? (
+        <Landing signedIn={false} resume busy={busy} onSignIn={() => void continueAuth()} />
+      ) : !authState.signedIn || fileId === undefined ? (
         <Landing
           signedIn={authState.signedIn}
           busy={busy}
           onSignIn={() => void signIn()}
-          templateUrl={isSpreadsheetId(templateId)
-            ? `https://docs.google.com/spreadsheets/d/${templateId}/copy`
-            : undefined}
           sheetUrl={sheetUrl}
           onSheetUrlChange={setSheetUrl}
           onChooseFile={(focused) => void chooseFile(focused)}
-          onSignOut={signOut}
+          onCreateSheet={(title) => void createSheet(title)}
         />
       ) : store === undefined ? (
         <p className="app-loading">Opening the sheet…</p>
@@ -226,6 +297,10 @@ export function App({
             );
           }}
           onSignOut={signOut}
+          onSwitchSheet={() => {
+            lastView.set(undefined);
+            setFileId(undefined);
+          }}
         />
       )}
     </div>
@@ -241,6 +316,7 @@ interface WorkspaceScreenProps {
   importView?: ReactNode;
   onShare: () => Promise<void>;
   onSignOut: () => void;
+  onSwitchSheet: () => void;
 }
 
 function WorkspaceScreen({
@@ -252,15 +328,41 @@ function WorkspaceScreen({
   importView,
   onShare,
   onSignOut,
+  onSwitchSheet,
 }: WorkspaceScreenProps) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
-  const [view, setView] = useState<WorkspaceView>("people");
+  const [view, setViewState] = useState<WorkspaceView>(() => {
+    const saved = lastView.get();
+    return VIEWS.some(([id]) => id === saved) ? (saved as WorkspaceView) : "people";
+  });
+  const setView = useCallback((next: WorkspaceView) => {
+    lastView.set(next);
+    setViewState(next);
+  }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>();
+  /** A short success message shown on People after an import. */
+  const [flash, setFlash] = useState<string>();
+  /** The graph that imported connections went into, opened on the Graphs page. */
+  const [importedGraph, setImportedGraph] = useState<string>();
+  /** The add-person form is open in the detail panel. */
+  const [adding, setAdding] = useState(false);
   const workspace = state.workspace;
   const person = selectedId === null ? undefined : workspace?.people.find((row) => row.id === selectedId);
 
+  useEffect(() => {
+    if (flash === undefined) return;
+    const timer = setTimeout(() => setFlash(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [flash]);
+
+  function showView(next: WorkspaceView) {
+    setView(next);
+    setFlash(undefined);
+  }
+
   const openPerson = useCallback((id: string) => {
+    setAdding(false);
     setView("people");
     setSelectedId(id);
   }, []);
@@ -336,7 +438,7 @@ function WorkspaceScreen({
           </p>
         )}
         {!state.canEdit && unmapped && unmapped.length > 0 && (
-          <p className="banner">
+          <p className="banner banner-warning">
             Some contact columns are missing from the sheet. Ask the sheet's owner to restore the
             headers WMT needs.
           </p>
@@ -346,12 +448,38 @@ function WorkspaceScreen({
           canEdit={state.canEdit}
           onResolveDuplicate={(tab, keepRow, id) => store.actions.resolveDuplicate(tab, keepRow, id)}
         />
+        {(view === "people" || view === "graphs") && flash !== undefined && (
+          <p className="banner banner-success flash" role="status">
+            <span>{flash}</span>
+            <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setFlash(undefined)}>
+              <X size={16} aria-hidden="true" />
+            </button>
+          </p>
+        )}
         {view === "people" && (
           <PeopleView
             workspace={workspace}
             canEdit={state.canEdit}
             onOpenPerson={openPerson}
-            onAddPerson={(values) => store.actions.addPerson(values)}
+            onAddPerson={() => {
+              setSelectedId(null);
+              setAdding(true);
+            }}
+            onOpenFields={() => showView("fields")}
+            onImport={() => showView("import")}
+          />
+        )}
+        {view === "fields" && (
+          <FieldsPage
+            workspace={workspace}
+            fileId={fileId}
+            onBack={() => showView("people")}
+            onAddField={(where, header, type, options) => store.actions.addField(where, header, type, options)}
+            onRenameField={(where, header, to) => store.actions.renameField(where, header, to)}
+            onAddOption={(where, header, option) => store.actions.addOption(where, header, option)}
+            onRenameOption={(where, header, from, to) => store.actions.renameOption(where, header, from, to)}
+            onRemoveOption={(where, header, option) => store.actions.removeOption(where, header, option)}
+            onSetGrouping={(header, on) => store.actions.setGroupingField(header, on)}
           />
         )}
         {view === "graphs" &&
@@ -361,30 +489,29 @@ function WorkspaceScreen({
               canEdit={state.canEdit}
               actions={store.actions}
               onOpenPerson={openPerson}
+              initialGraphId={importedGraph}
             />
           ))}
         {view === "groups" &&
           (groupsView ?? (
             <GroupsView
               workspace={workspace}
-              canEdit={state.canEdit}
-              actions={store.actions}
+              onOpenPerson={openPerson}
+              onOpenFields={state.canEdit ? () => showView("fields") : undefined}
             />
           ))}
-        {view === "trash" && (
-          <TrashView
-            workspace={workspace}
-            canEdit={state.canEdit}
-            onRestore={(tab, ids) => store.actions.restore(tab, ids)}
-            onEmptyTrash={() => store.actions.emptyTrash()}
-          />
-        )}
         {view === "import" &&
           (importView ?? (
             <ImportDialog
               workspace={workspace}
               canEdit={state.canEdit}
               actions={store.actions}
+              onImported={(message, graphId) => {
+                setImportedGraph(graphId);
+                setView(graphId ? "graphs" : "people");
+                setSelectedId(null);
+                setFlash(message.endsWith(".") ? message : `${message}.`);
+              }}
             />
           ))}
       </>
@@ -408,19 +535,26 @@ function WorkspaceScreen({
               type="button"
               aria-current={view === id ? "page" : undefined}
               onClick={() => {
-                setView(id);
+                showView(id);
                 setSelectedId(null);
               }}
             >
+              <ViewIcon view={id} />
               {label}
             </button>
           ))}
         </nav>
         <div className="sidebar-actions">
-          <button type="button" onClick={() => void share()}>
+          <button type="button" className="icon-link" onClick={onSwitchSheet}>
+            <ArrowLeftRight size={16} aria-hidden="true" />
+            Switch Sheet
+          </button>
+          <button type="button" className="icon-link" onClick={() => void share()}>
+            <Link size={16} aria-hidden="true" />
             Copy app link
           </button>
-          <button type="button" onClick={onSignOut}>
+          <button type="button" className="icon-link" onClick={onSignOut}>
+            <LogOut size={16} aria-hidden="true" />
             Sign out
           </button>
         </div>
@@ -429,6 +563,12 @@ function WorkspaceScreen({
             {notice}
           </p>
         )}
+        <footer className="sidebar-footer">
+          <a href="https://github.com/haruska/workplace-mapping-tool" target="_blank" rel="noreferrer">
+            <GithubIcon />
+            GitHub
+          </a>
+        </footer>
       </aside>
       <main className="workspace-main">
         {(state.saving === "saving" || state.saving === "saved") && (
@@ -443,7 +583,26 @@ function WorkspaceScreen({
         )}
         {content}
       </main>
-      {view === "people" && workspace && person && (
+      {view === "people" && workspace && adding && state.canEdit && (
+        <aside className="detail-panel">
+          <section className="person-panel" aria-label="Add person">
+            <header className="person-panel-header">
+              <h2>Add person</h2>
+            </header>
+            <PersonForm
+              workspace={workspace}
+              onCancel={() => setAdding(false)}
+              onSave={async (values) => {
+                const filled = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ""));
+                const id = await store.actions.addPerson(filled);
+                setAdding(false);
+                if (typeof id === "string") setSelectedId(id);
+              }}
+            />
+          </section>
+        </aside>
+      )}
+      {view === "people" && workspace && person && !adding && (
         <aside className="detail-panel">
           <PersonPanel
             key={person.id}
@@ -453,40 +612,10 @@ function WorkspaceScreen({
             canEdit={state.canEdit}
             meEmail={state.me?.email}
             onClose={() => setSelectedId(null)}
+            onOpenPerson={openPerson}
+            onOpenGroups={() => showView("groups")}
             onEditPerson={store.actions.editPerson}
             onDeletePerson={deletePerson}
-            onAddField={(header: string, type: FieldType, options: string[]) =>
-              store.actions.addField("contact", header, type, options)
-            }
-            onAddLogField={(header: string, type: FieldType, options: string[]) =>
-              store.actions.addField("logs", header, type, options)
-            }
-            onAddLogOption={(header: string, option: string) =>
-              store.actions.addOption("logs", header, option)
-            }
-            onAddOption={(header: string, option: string) =>
-              store.actions.addOption("contact", header, option)
-            }
-            onRenameField={(header: string, to: string) =>
-              store.actions.renameField("contact", header, to)
-            }
-            onRenameOption={(header: string, from: string, to: string) =>
-              store.actions.renameOption("contact", header, from, to)
-            }
-            onRemoveOption={(header: string, option: string) =>
-              store.actions.removeOption("contact", header, option)
-            }
-            onRenameLogField={(header: string, to: string) =>
-              store.actions.renameField("logs", header, to)
-            }
-            onRenameLogOption={(
-              header: string,
-              from: string,
-              to: string,
-            ) => store.actions.renameOption("logs", header, from, to)}
-            onRemoveLogOption={(header: string, option: string) =>
-              store.actions.removeOption("logs", header, option)
-            }
             onAddLog={(log) => store.actions.addLog(log)}
             onEditLog={store.actions.editLog}
             onDeleteLog={(id) => store.actions.deleteLog(id)}
@@ -494,5 +623,25 @@ function WorkspaceScreen({
         </aside>
       )}
     </div>
+  );
+}
+
+// Lucide 1.x dropped brand icons; this is its former "github" outline (ISC).
+function GithubIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+      <path d="M9 18c-4.51 2-5-2-7-2" />
+    </svg>
   );
 }

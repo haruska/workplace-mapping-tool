@@ -1,13 +1,12 @@
 import type { GoogleApi } from "../google/api";
 import type { Workspace } from "../model/types";
-import { deleteTag, eraseAnchored, type AnchorTarget } from "./anchor";
+import { deleteTag, eraseAnchored } from "./anchor";
 import {
   headerColumn,
   matchingRow,
   readTabs,
   requireEditor,
   subjectTag,
-  WMT_TABS,
   type TabRead,
   type WmtTab,
 } from "./tabs";
@@ -40,14 +39,6 @@ export const markDeleted = (
   tab: WmtTab,
   ids: string[],
 ) => setDeleted(api, file, ws, tab, ids, deletionDate());
-export const restore = (
-  api: GoogleApi,
-  file: string,
-  ws: Workspace,
-  tab: WmtTab,
-  ids: string[],
-) => setDeleted(api, file, ws, tab, ids, "");
-
 type Reads = Partial<Record<WmtTab | "contact", TabRead>>;
 
 function rowsOf(read: TabRead) {
@@ -220,44 +211,4 @@ export async function deleteGraph(
   return (await applyEdits(api, file, ws, reads, edits)).conflicts.length
     ? "conflict"
     : "saved";
-}
-
-/**
- * Erases every row marked Deleted when the workspace loaded: each row is anchored, read back
- * through the anchor, and cleared only while it still holds its WMT ID and a Deleted date.
- * Blank rows stay in place. Erased groups also lose their row tag.
- */
-export async function emptyTrash(
-  api: GoogleApi,
-  file: string,
-  ws: Workspace,
-): Promise<{ erased: number; conflicts: number }> {
-  await requireEditor(api, file);
-  const tabs = WMT_TABS.filter((tab) => ws[tab].some((row) => row.deleted));
-  const candidates = tabs.reduce(
-    (sum, tab) => sum + ws[tab].filter((row) => row.deleted).length,
-    0,
-  );
-  if (!candidates) return { erased: 0, conflicts: 0 };
-  const reads = await readTabs(api, file, ws, tabs);
-  const targets: Array<AnchorTarget & { tab: WmtTab }> = [];
-  for (const tab of tabs) {
-    const { grid, headers, sheetId } = reads[tab];
-    const idCol = headerColumn(headers, "WMT ID");
-    const deletedCol = headerColumn(headers, "Deleted");
-    const marked = (cells: string[]) => Boolean(cells[deletedCol]?.trim());
-    for (const { id } of ws[tab].filter((row) => row.deleted)) {
-      const row = matchingRow(grid, idCol, id);
-      if (row && marked(grid[row - 1]))
-        targets.push({ tab, sheetId, row, idCol, id, accept: marked });
-    }
-  }
-  const erased = await eraseAnchored(api, file, targets);
-  const groupTags = erased.flatMap((target) => {
-    const tag =
-      target.tab === "groups" ? subjectTag(ws, "groups", target.id) : undefined;
-    return tag ? [deleteTag(tag.metadataId)] : [];
-  });
-  if (groupTags.length) await api.batch(file, groupTags);
-  return { erased: erased.length, conflicts: candidates - erased.length };
 }

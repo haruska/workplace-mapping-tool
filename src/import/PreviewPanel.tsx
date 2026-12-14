@@ -1,3 +1,4 @@
+import { Upload } from "lucide-react";
 import { useState } from "react";
 import {
   summaryLines,
@@ -56,6 +57,19 @@ export function PreviewPanel({ plan, error, onImport }: PreviewPanelProps) {
           </ul>
         </>
       )}
+      {plan && plan.warnings.length > 0 && (
+        <>
+          <h4>Check these rows ({plan.warnings.length})</h4>
+          <ul className="import-row-warnings">
+            {plan.warnings.slice(0, 20).map((warning) => (
+              <li key={`${warning.row}:${warning.message}`}>
+                Row {warning.row}: {warning.message}
+              </li>
+            ))}
+            {plan.warnings.length > 20 && <li>and {plan.warnings.length - 20} more</li>}
+          </ul>
+        </>
+      )}
       {shown && shown.shown.length > 0 && (
         <>
           <h4>Rows that will be skipped ({plan?.errors.length ?? 0})</h4>
@@ -78,6 +92,7 @@ export function PreviewPanel({ plan, error, onImport }: PreviewPanelProps) {
         disabled={!plan || !wouldChange(plan) || importing}
         onClick={() => void commit()}
       >
+        <Upload size={16} aria-hidden="true" />
         Import
       </button>
     </section>
