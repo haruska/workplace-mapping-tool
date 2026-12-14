@@ -12,9 +12,9 @@ import { GraphView } from "../graph/GraphView";
 import { createAuth, ReauthRequiredError, type Auth, type AuthState } from "../google/auth";
 import { createHttpApi, type TokenProvider } from "../google/http";
 import { isSpreadsheetId, pickSpreadsheet, spreadsheetIdFromUrl, WRONG_SPREADSHEET } from "../google/picker";
-import type { ContactMapping } from "../model/types";
+import type { ContactMapping, Person } from "../model/types";
 import { setupWorkbook } from "../sync/connect";
-import { createStore, type WmtStore } from "../sync/store";
+import { createStore, type LogDraft, type WmtStore } from "../sync/store";
 import { watchChanges } from "../sync/watch";
 import { Connect, type SetupContact } from "./Connect";
 import { GroupsView } from "./GroupsView";
@@ -347,6 +347,8 @@ function WorkspaceScreen({
   const [importedGraph, setImportedGraph] = useState<string>();
   /** The add-person form is open in the detail panel. */
   const [adding, setAdding] = useState(false);
+  /** The group page to open on Groups, chosen from a graph. */
+  const [openGroup, setOpenGroup] = useState<{ field: string; name: string }>();
   const workspace = state.workspace;
   const person = selectedId === null ? undefined : workspace?.people.find((row) => row.id === selectedId);
 
@@ -366,6 +368,23 @@ function WorkspaceScreen({
     setView("people");
     setSelectedId(id);
   }, []);
+
+  /** Props the People panel and the graph overlay share. */
+  function personPanelProps(shown: Person) {
+    return {
+      workspace: workspace!,
+      person: shown,
+      fileId,
+      canEdit: state.canEdit,
+      meEmail: state.me?.email,
+      onOpenGroups: () => showView("groups"),
+      onEditPerson: store.actions.editPerson,
+      onDeletePerson: deletePerson,
+      onAddLog: (log: LogDraft) => store.actions.addLog(log),
+      onEditLog: store.actions.editLog,
+      onDeleteLog: (id: string) => store.actions.deleteLog(id),
+    };
+  }
 
   async function share() {
     setNotice(undefined);
@@ -488,14 +507,23 @@ function WorkspaceScreen({
               workspace={workspace}
               canEdit={state.canEdit}
               actions={store.actions}
-              onOpenPerson={openPerson}
+              renderPerson={(id, controls) => {
+                const shown = workspace.people.find((row) => row.id === id);
+                return shown ? <PersonPanel key={id} {...personPanelProps(shown)} {...controls} /> : null;
+              }}
+              onOpenGroup={(group) => {
+                setOpenGroup(group);
+                showView("groups");
+              }}
               initialGraphId={importedGraph}
             />
           ))}
         {view === "groups" &&
           (groupsView ?? (
             <GroupsView
+              key={openGroup ? `${openGroup.field}\n${openGroup.name}` : "groups"}
               workspace={workspace}
+              initialOpen={openGroup}
               onOpenPerson={openPerson}
               onOpenFields={state.canEdit ? () => showView("fields") : undefined}
             />
@@ -537,6 +565,7 @@ function WorkspaceScreen({
               onClick={() => {
                 showView(id);
                 setSelectedId(null);
+                setOpenGroup(undefined);
               }}
             >
               <ViewIcon view={id} />
@@ -606,19 +635,9 @@ function WorkspaceScreen({
         <aside className="detail-panel">
           <PersonPanel
             key={person.id}
-            workspace={workspace}
-            person={person}
-            fileId={fileId}
-            canEdit={state.canEdit}
-            meEmail={state.me?.email}
+            {...personPanelProps(person)}
             onClose={() => setSelectedId(null)}
             onOpenPerson={openPerson}
-            onOpenGroups={() => showView("groups")}
-            onEditPerson={store.actions.editPerson}
-            onDeletePerson={deletePerson}
-            onAddLog={(log) => store.actions.addLog(log)}
-            onEditLog={store.actions.editLog}
-            onDeleteLog={(id) => store.actions.deleteLog(id)}
           />
         </aside>
       )}

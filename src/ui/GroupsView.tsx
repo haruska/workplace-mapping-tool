@@ -8,6 +8,8 @@ export interface GroupsViewProps {
   onOpenPerson: (id: string) => void;
   /** Opens the Fields page, where grouping fields are chosen. */
   onOpenFields?: () => void;
+  /** A group page to show first, for example one opened from a graph. */
+  initialOpen?: { field: string; name: string };
 }
 
 function breakdown(group: DerivedGroup, summaries: Map<string, PersonSummary>) {
@@ -28,8 +30,8 @@ function breakdown(group: DerivedGroup, summaries: Map<string, PersonSummary>) {
 }
 
 /** Read-only groups derived from select and multiselect People fields. */
-export function GroupsView({ workspace, onOpenPerson, onOpenFields }: GroupsViewProps) {
-  const [open, setOpen] = useState<{ field: string; name: string } | null>(null);
+export function GroupsView({ workspace, onOpenPerson, onOpenFields, initialOpen }: GroupsViewProps) {
+  const [open, setOpen] = useState<{ field: string; name: string } | null>(initialOpen ?? null);
   const [tab, setTab] = useState<string | null>(null);
   const sections = derivedGroups(workspace);
   const shown = sections.find((section) => section.field.header === tab) ?? sections[0];

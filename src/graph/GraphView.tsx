@@ -10,15 +10,15 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { ArrowRight, Pencil, Plus, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Edge } from "../model/types";
 import type { Workspace } from "../model/types";
 import type { WmtStore } from "../sync/store";
 import { EdgePanel, RelationshipFields } from "./EdgePanel";
 import { markers } from "./geometry";
-import { fieldGroupId, fieldGroupName } from "../model/fieldGroup";
+import { fieldGroupId, fieldGroupName, parseFieldGroupId } from "../model/fieldGroup";
 import { derivedGroups } from "../model/groups";
-import { ASSESSMENT_LABELS, currentAssessment, isAssessment, relationships } from "./appearance";
+import { relationships } from "./appearance";
 import { GraphEditPage, NewGraphPage } from "./GraphEditPage";
 import "./graphs.css";
 import { Legend } from "./Legend";
@@ -57,9 +57,18 @@ export interface GraphViewProps {
   workspace: Workspace;
   canEdit: boolean;
   actions: GraphActions;
-  onOpenPerson: (id: string) => void;
+  /** The person panel for a selected person node, shown over the canvas. */
+  renderPerson: (id: string, controls: PersonControls) => ReactNode;
+  /** Opens a field group's page on Groups; saved groups open the Groups page. */
+  onOpenGroup: (group?: { field: string; name: string }) => void;
   /** Opens this graph first, for example after importing connections into it. */
   initialGraphId?: string;
+}
+
+export interface PersonControls {
+  onClose: () => void;
+  /** Selects another person on this graph, or opens them on People if they are not on it. */
+  onOpenPerson: (id: string) => void;
 }
 
 type Selection =
@@ -83,7 +92,8 @@ export function GraphView({
   workspace,
   canEdit,
   actions,
-  onOpenPerson,
+  renderPerson,
+  onOpenGroup,
   initialGraphId,
 }: GraphViewProps) {
   const graphs = workspace.graphs.filter((graph) => !graph.deleted);
@@ -297,9 +307,21 @@ export function GraphView({
     selectedNode?.data.kind === "person"
       ? workspace.people.find((person) => person.id === selectedNode.data.subject.id)
       : undefined;
-  const selectedAssessment = selectedPerson
-    ? currentAssessment(workspace, selectedPerson.id)
-    : null;
+  const selectedGroup = selectedNode?.data.kind === "group" ? selectedNode.data.subject : undefined;
+  const selectedFieldGroup = selectedGroup ? parseFieldGroupId(selectedGroup.id) : null;
+  const selectedGroupSize = selectedFieldGroup
+    ? derivedGroups(workspace)
+        .find((section) => section.field.header === selectedFieldGroup.field)
+        ?.groups.find((item) => item.name === selectedFieldGroup.value)?.members.length
+    : undefined;
+
+  /** Selects a person's node on this graph. */
+  function selectPerson(personId: string) {
+    const found = flow.nodes.find(
+      (node) => node.data.kind === "person" && node.data.subject.id === personId,
+    );
+    if (found) setSelection({ kind: "node", id: found.id });
+  }
 
   function showGraph(id: string | null) {
     if (id !== null) setGraphId(id);
@@ -573,23 +595,36 @@ export function GraphView({
             </ReactFlow>
           </div>
           {selectedPerson && (
-            <aside className="graph-side-panel" aria-label="Selected person">
+            <aside className="graph-person-overlay nowheel" aria-label="Selected person">
+              {renderPerson(selectedPerson.id, {
+                onClose: () => setSelection(noSelection),
+                onOpenPerson: selectPerson,
+              })}
+            </aside>
+          )}
+          {selectedGroup && (
+            <aside className="graph-side-panel" aria-label="Selected group">
               <div className="graph-side-header">
-                <h3>{selectedPerson.name}</h3>
+                <h3>{selectedGroup.name}</h3>
                 {closeButton}
               </div>
-              {selectedPerson.email && <p>{selectedPerson.email}</p>}
-              <p>
-                {isAssessment(selectedAssessment)
-                  ? ASSESSMENT_LABELS[selectedAssessment]
-                  : "No assessment"}
-              </p>
+              {selectedGroupSize !== undefined && (
+                <p>
+                  {selectedGroupSize} {selectedGroupSize === 1 ? "person" : "people"}
+                </p>
+              )}
               <button
                 type="button"
                 className="icon-link"
-                onClick={() => onOpenPerson(selectedPerson.id)}
+                onClick={() =>
+                  onOpenGroup(
+                    selectedFieldGroup
+                      ? { field: selectedFieldGroup.field, name: selectedFieldGroup.value }
+                      : undefined,
+                  )
+                }
               >
-                Open person
+                {selectedFieldGroup ? "Open group" : "Open Groups"}
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
             </aside>

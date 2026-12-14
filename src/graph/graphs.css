@@ -64,6 +64,21 @@
   background: var(--paper);
 }
 
+/* The People person panel, over the right side of the canvas. */
+.graph-person-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  width: min(380px, 100%);
+  padding: 16px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--paper);
+  box-shadow: -6px 0 18px #173c3d1f;
+}
+
 .graph-side-header {
   display: flex;
   align-items: flex-start;

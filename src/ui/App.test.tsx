@@ -381,9 +381,11 @@ it("clickingPersonNodeOpensPersonPanel", async () => {
   await openApp(api);
   fireEvent.click(await screen.findByRole("button", { name: "Graphs" }));
   fireEvent.click(await screen.findByRole("button", { name: "Ada" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open person" }));
 
-  await screen.findByRole("heading", { name: "Ada", level: 2 });
+  const overlay = await screen.findByRole("complementary", { name: "Selected person" });
+  within(overlay).getByRole("heading", { name: "Ada", level: 2 });
+  within(overlay).getByRole("button", { name: "Log conversation" });
+  expect(screen.getByRole("button", { name: "Graphs" }).getAttribute("aria-current")).toBe("page");
 });
 
 it("a viewer sees a populated graph's nodes and edges", async () => {

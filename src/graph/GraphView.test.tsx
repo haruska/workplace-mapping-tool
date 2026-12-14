@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { createStore, type WmtStore } from "../sync/store";
 import { fakeGoogle, file, openWorkspace, workspaceOf } from "../ui/test-support";
 import { edgePath } from "./geometry";
-import { GraphView, type GraphActions } from "./GraphView";
+import { GraphView, type GraphActions, type PersonControls } from "./GraphView";
 import type { Workspace } from "../model/types";
 import { graph, node, person, workspace } from "./test-fixtures";
 import { toFlow } from "./toFlow";
@@ -111,11 +111,9 @@ function edgeIds() {
 function Harness({
   store,
   canEdit = true,
-  onOpenPerson = vi.fn(),
 }: {
   store: WmtStore;
   canEdit?: boolean;
-  onOpenPerson?: (id: string) => void;
 }) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   return state.workspace ? (
@@ -123,7 +121,8 @@ function Harness({
       workspace={state.workspace}
       canEdit={canEdit}
       actions={store.actions}
-      onOpenPerson={onOpenPerson}
+      renderPerson={() => null}
+      onOpenGroup={vi.fn()}
     />
   ) : null;
 }
@@ -192,23 +191,32 @@ describe("GraphView", () => {
     ).toBe(true);
   });
 
-  test("clicking a person shows a read-only panel that opens the person", () => {
+  test("clicking a person shows the person panel over the canvas", () => {
     const ws = workspace({
       people: [person("p1", "Ada")],
       graphs: [graph("g1", "Map")],
       nodes: [node("n1", "g1", "p1", 0, 0)],
     });
-    const onOpenPerson = vi.fn();
+    const renderPerson = vi.fn((id: string, controls: PersonControls) => (
+      <button type="button" onClick={controls.onClose}>
+        Close {id}
+      </button>
+    ));
     render(
-      <GraphView workspace={ws} canEdit={false} actions={stubActions()} onOpenPerson={onOpenPerson} />,
+      <GraphView
+        workspace={ws}
+        canEdit={false}
+        actions={stubActions()}
+        renderPerson={renderPerson}
+        onOpenGroup={vi.fn()}
+      />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Ada" }));
-    expect(onOpenPerson).not.toHaveBeenCalled();
-    const panel = screen.getByRole("complementary", { name: "Selected person" });
-    expect(panel.querySelector("input, select, textarea")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open person" }));
-    expect(onOpenPerson).toHaveBeenCalledWith("p1");
+    expect(screen.getByRole("complementary", { name: "Selected person" })).toBeTruthy();
+    expect(renderPerson).toHaveBeenLastCalledWith("p1", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Close p1" }));
+    expect(screen.queryByRole("complementary", { name: "Selected person" })).toBeNull();
   });
 
   test("samePersonOnTwoGraphsHasIndependentPositionsAndEdges", async () => {
@@ -348,7 +356,7 @@ describe("GraphView", () => {
     });
     const actions = stubActions();
     render(
-      <GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />,
+      <GraphView workspace={ws} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />,
     );
 
     act(() =>
@@ -374,7 +382,7 @@ describe("GraphView", () => {
       nodes: [node("n1", "g1", "p1", 0, 0)],
     });
     const actions = stubActions();
-    render(<GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+    render(<GraphView workspace={ws} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />);
 
     expect(displayedNodes().map((item) => item.id)).toEqual(["n1", "auto:p2"]);
     act(() =>
@@ -394,7 +402,7 @@ describe("GraphView", () => {
     });
     const actions = stubActions();
     render(
-      <GraphView workspace={ws} canEdit={false} actions={actions} onOpenPerson={vi.fn()} />,
+      <GraphView workspace={ws} canEdit={false} actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />,
     );
 
     expect(flow.props?.nodesDraggable).toBe(false);
@@ -426,7 +434,7 @@ describe("GraphView", () => {
       const write = deferred<string | undefined>();
       const actions = stubActions({ addEdge: vi.fn(() => write.promise) as GraphActions["addEdge"] });
       const { rerender } = render(
-        <GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />,
+        <GraphView workspace={ws} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />,
       );
 
       act(() => flow.props?.onConnect?.({ source: "n1", target: "n2" }));
@@ -436,7 +444,7 @@ describe("GraphView", () => {
       expect(edgeIds()).toHaveLength(1);
       expect(edgeIds()[0]).toMatch(/^pending:/);
 
-      rerender(<GraphView workspace={{ ...ws }} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+      rerender(<GraphView workspace={{ ...ws }} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />);
       expect(edgeIds()).toHaveLength(1);
 
       await act(async () => write.resolve(undefined));
@@ -467,7 +475,7 @@ describe("GraphView", () => {
       const write = deferred<undefined>();
       const actions = stubActions({ moveNode: vi.fn(() => write.promise) as GraphActions["moveNode"] });
       const { rerender } = render(
-        <GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />,
+        <GraphView workspace={ws} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />,
       );
 
       act(() =>
@@ -475,7 +483,7 @@ describe("GraphView", () => {
           { id: "n1", position: { x: 50, y: 60 } },
         ]),
       );
-      rerender(<GraphView workspace={{ ...ws }} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+      rerender(<GraphView workspace={{ ...ws }} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />);
       expect(displayedNodes().find((item) => item.id === "n1")?.position).toEqual({ x: 50, y: 60 });
 
       await act(async () => write.resolve(undefined));
@@ -501,7 +509,7 @@ describe("GraphView", () => {
       ];
       const write = deferred<undefined>();
       const actions = stubActions({ setEdgeStyle: vi.fn(() => write.promise) as GraphActions["setEdgeStyle"] });
-      render(<GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+      render(<GraphView workspace={ws} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />);
 
       act(() => flow.props?.onEdgesChange?.([{ id: "e1", type: "select", selected: true }]));
       expect(screen.getByRole("heading", { name: "Works with" })).toBeTruthy();
@@ -516,7 +524,7 @@ describe("GraphView", () => {
     test("connecting opens a relationship picker; the edge is saved with the choice", async () => {
       const ws = { ...twoPeople(), graphs: [graph("g1", "Map", { solid: "Knows", dashed: "", dotted: "Mentors" })] };
       const actions = stubActions({ addEdge: vi.fn(async () => "e9") as GraphActions["addEdge"] });
-      render(<GraphView workspace={ws} canEdit actions={actions} onOpenPerson={vi.fn()} />);
+      render(<GraphView workspace={ws} canEdit actions={actions} renderPerson={() => null} onOpenGroup={vi.fn()} />);
 
       act(() => flow.props?.onConnect?.({ source: "n1", target: "n2" }));
       const picker = screen.getByRole("dialog", { name: "New connection" });
