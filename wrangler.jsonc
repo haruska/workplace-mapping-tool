@@ -1,0 +1,10 @@
+// Cloudflare Workers static assets for the built Vite site.
+// No Worker script: WMT is a browser-only app with no server.
+{
+  "name": "wmt",
+  "compatibility_date": "2026-12-09",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}

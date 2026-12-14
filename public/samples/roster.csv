@@ -1,0 +1,9 @@
+Name,Email,Department,Shift,Role
+Amara Stone,amara.stone@example.test,Front desk,Day,Receptionist
+Mateo Flynn,mateo.flynn@example.test,Front desk,Evening,Receptionist
+Tess Kim,tess.kim@example.test,Maintenance,Day,Technician
+Ravi Bell,ravi.bell@example.test,Maintenance,Evening,Technician
+Jo Rivera,jo.rivera@example.test,Housekeeping,Day,Room attendant
+Nina Boyd,nina.boyd@example.test,Housekeeping,Day,Room attendant
+Imani Locke,imani.locke@example.test,Housekeeping,Evening,Room attendant
+Alex Reed,alex.reed@example.test,Front desk,Day,Concierge

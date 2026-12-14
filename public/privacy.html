@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy — Workplace Mapping Tool</title>
+    <meta
+      name="description"
+      content="How Workplace Mapping Tool handles data: it stays in the Google Sheet you choose, requests go only to Google, and there is no WMT server."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        line-height: 1.55;
+      }
+      body {
+        margin: 0;
+        background: #f6f4ef;
+        color: #24211c;
+      }
+      main {
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 3rem 1.25rem 4rem;
+      }
+      h1 {
+        font-size: 2rem;
+        line-height: 1.15;
+        margin: 0 0 0.5rem;
+      }
+      h2 {
+        font-size: 1.15rem;
+        margin: 2rem 0 0.5rem;
+      }
+      p,
+      li {
+        max-width: 38rem;
+      }
+      .lead {
+        font-size: 1.1rem;
+      }
+      .muted {
+        color: #625c52;
+      }
+      a {
+        color: #8a4b12;
+      }
+      ul {
+        padding-left: 1.25rem;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #1d1b18;
+          color: #f2ede4;
+        }
+        .muted {
+          color: #b9b1a4;
+        }
+        a {
+          color: #e8a86a;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy</h1>
+      <p class="muted">Workplace Mapping Tool (WMT) · Last updated 9 December 2026</p>
+
+      <p class="lead">
+        Everything you save is plain text in your Google Sheet, readable by Google, anyone the sheet
+        is shared with, and your employer's administrators, so use a personal Google account.
+      </p>
+
+      <h2>There is no WMT server</h2>
+      <p>
+        WMT is a static website. It has no database, no user accounts, and no server-side storage of
+        its own. The only copy of your roster, graphs, logs, and settings is in the Google Sheet you
+        choose. WMT's settings (which tab is the contact tab, which columns hold names, and so on)
+        are stored in a hidden <code>WMT Settings</code> tab in that same sheet.
+      </p>
+
+      <h2>Where data goes</h2>
+      <ul>
+        <li>
+          Your browser reads and writes the spreadsheet through the Google Sheets API and Drive API,
+          using an access token you grant through Google Sign-In.
+        </li>
+        <li>
+          WMT asks only for the <code>drive.file</code> permission, so it can see and change only
+          spreadsheets you choose through the Google Picker.
+        </li>
+        <li>
+          Requests go only to Google (Google Identity Services, the Picker, and the Sheets and Drive
+          APIs) and to the static host that serves WMT's files. WMT sends no data anywhere else.
+        </li>
+        <li>
+          WMT has no analytics, advertising, or third-party trackers, and apart from Google's own
+          sign-in and Picker scripts it loads no third-party assets. WMT itself sets no cookies.
+        </li>
+      </ul>
+
+      <h2>Sign-in and tokens</h2>
+      <p>
+        Sign-in is handled by Google. WMT keeps the resulting access token in page memory only, never
+        in a cookie or browser storage, and asks Google to revoke it when you sign out. Access tokens
+        expire after about an hour. You can review or remove WMT's access at
+        <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer"
+          >Google Account permissions</a
+        >.
+      </p>
+
+      <h2>Who can see your data</h2>
+      <p>
+        Access follows the sheet's sharing settings. Anyone the sheet is shared with can see what is
+        in it, and people with edit access can change it in Google Sheets or in WMT. Google can read
+        the sheet, and if the sheet belongs to a work or school account, its administrators may be
+        able to access it. WMT never removes rows: deleting a person or emptying Trash clears cells
+        and leaves blank rows. Google Sheets' version history can retain earlier content even after
+        WMT clears it.
+      </p>
+
+      <h2>Your choices</h2>
+      <ul>
+        <li>Use a personal Google account and fictional data while trying WMT.</li>
+        <li>Manage who can open the sheet in Google Sheets' Share dialog.</li>
+        <li>Revoke WMT's access and delete the sheet at any time in your Google account.</li>
+      </ul>
+
+      <p class="muted">
+        Questions about this policy? Contact the person or team who gave you the WMT link.
+        <a href="./">Back to WMT</a>
+      </p>
+    </main>
+  </body>
+</html>
