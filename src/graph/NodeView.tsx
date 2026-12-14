@@ -15,15 +15,10 @@ export function NodeView({ data, isConnectable, selected }: NodeProps<FlowNode>)
         background: shape === "diamond" ? "transparent" : color,
         color: textColor(color),
       }}
+      // Mouse clicks open the panel through React Flow's onNodeClick, which tells a click
+      // from a drag; the keyboard opens it here.
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
-      onClick={
-        clickable
-          ? () => {
-              onOpen();
-            }
-          : undefined
-      }
       onKeyDown={
         clickable
           ? (event) => {

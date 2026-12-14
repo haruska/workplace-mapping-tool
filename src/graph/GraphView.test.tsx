@@ -31,15 +31,21 @@ interface MockFlowProps {
   nodesDraggable?: boolean;
   nodesConnectable?: boolean;
   deleteKeyCode?: string[] | null;
+  nodeDragThreshold?: number;
+  onNodeClick?: (event: { target: EventTarget | null }, node: MockNode) => void;
   onNodesChange?: (
-    changes: Array<{
-      id: string;
-      type: "position";
-      position?: { x: number; y: number };
-    }>,
+    changes: Array<
+      | { id: string; type: "position"; position?: { x: number; y: number } }
+      | { id: string; type: "select"; selected: boolean }
+    >,
   ) => void;
   onEdgesChange?: (changes: Array<{ id: string; type: "select"; selected: boolean }>) => void;
   onConnect?: (connection: { source: string | null; target: string | null }) => void;
+  onNodeDragStart?: (
+    event: unknown,
+    node: { id: string; position: { x: number; y: number } },
+    nodes: Array<{ id: string; position: { x: number; y: number } }>,
+  ) => void;
   onNodeDragStop?: (
     event: unknown,
     node: { id: string; position: { x: number; y: number } },
@@ -65,14 +71,22 @@ vi.mock("@xyflow/react", async () => {
       const rendered: ReactNode[] = (props.nodes ?? []).map((item) => {
         const Component = props.nodeTypes?.[item.type];
         if (!Component) return null;
-        return createElement(Component, {
-          key: item.id,
-          id: item.id,
-          type: item.type,
-          data: item.data,
-          selected: item.selected,
-          isConnectable: props.nodesConnectable !== false,
-        });
+        // Like React Flow, wrap each node and report a click on it through onNodeClick.
+        return createElement(
+          "div",
+          {
+            key: item.id,
+            className: "react-flow__node",
+            onClick: (event: { target: EventTarget | null }) => props.onNodeClick?.(event, item),
+          },
+          createElement(Component, {
+            id: item.id,
+            type: item.type,
+            data: item.data,
+            selected: item.selected,
+            isConnectable: props.nodesConnectable !== false,
+          }),
+        );
       });
       if (props.children) rendered.push(createElement("div", { key: "children" }, props.children));
       return createElement("div", { "data-testid": "flow" }, rendered);
@@ -189,6 +203,63 @@ describe("GraphView", () => {
     expect(
       workspaceOf(store).graphs.find((row) => row.title === "Renamed")?.deleted,
     ).toBe(true);
+  });
+
+  test("pressing or dragging a person doesn't open the panel; a click does", () => {
+    const ws = workspace({
+      people: [person("p1", "Ada")],
+      graphs: [graph("g1", "Map")],
+      nodes: [node("n1", "g1", "p1", 0, 0)],
+    });
+    render(
+      <GraphView
+        workspace={ws}
+        canEdit
+        actions={stubActions()}
+        renderPerson={() => <p>Panel</p>}
+        onOpenGroup={vi.fn()}
+      />,
+    );
+    const panel = () => screen.queryByRole("complementary", { name: "Selected person" });
+    expect(flow.props?.nodeDragThreshold).toBe(5);
+
+    // React Flow selects a node on press; that alone must not open the panel.
+    act(() => flow.props?.onNodesChange?.([{ id: "n1", type: "select", selected: true }]));
+    expect(panel()).toBeNull();
+
+    // A drag that moved the node ends in a click, which is ignored.
+    const start = [{ id: "n1", position: { x: 0, y: 0 } }];
+    const end = [{ id: "n1", position: { x: 40, y: 10 } }];
+    act(() => flow.props?.onNodeDragStart?.({}, start[0], start));
+    act(() => flow.props?.onNodeDragStop?.({}, end[0], end));
+    fireEvent.click(screen.getByRole("button", { name: "Ada" }));
+    expect(panel()).toBeNull();
+
+    // The next click opens it, even straight after the drag.
+    fireEvent.click(screen.getByRole("button", { name: "Ada" }));
+    expect(panel()).toBeTruthy();
+  });
+
+  test("a press that didn't move the node still opens the panel", () => {
+    const ws = workspace({
+      people: [person("p1", "Ada")],
+      graphs: [graph("g1", "Map")],
+      nodes: [node("n1", "g1", "p1", 0, 0)],
+    });
+    render(
+      <GraphView
+        workspace={ws}
+        canEdit
+        actions={stubActions()}
+        renderPerson={() => <p>Panel</p>}
+        onOpenGroup={vi.fn()}
+      />,
+    );
+    const still = [{ id: "n1", position: { x: 0, y: 0 } }];
+    act(() => flow.props?.onNodeDragStart?.({}, still[0], still));
+    act(() => flow.props?.onNodeDragStop?.({}, still[0], still));
+    fireEvent.click(screen.getByRole("button", { name: "Ada" }));
+    expect(screen.getByRole("complementary", { name: "Selected person" })).toBeTruthy();
   });
 
   test("clicking a person shows the person panel over the canvas", () => {

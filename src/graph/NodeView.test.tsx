@@ -39,7 +39,10 @@ describe("NodeView", () => {
 
     const node = screen.getByRole("button", { name: "<b>Ann</b>" });
     expect(document.querySelector("b")).toBeNull();
+    // A mouse click reaches the panel through React Flow's onNodeClick, not the node itself.
     fireEvent.click(node);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(node, { key: "Enter" });
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 

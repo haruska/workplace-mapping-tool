@@ -8,6 +8,7 @@ import {
   ReactFlow,
   type EdgeChange,
   type NodeChange,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import { ArrowRight, Pencil, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -30,6 +31,10 @@ import { autoPersonId, canConnect, toFlow, type FlowEdge, type FlowNode } from "
 const nodeTypes = { subject: NodeView };
 const edgeTypes = { midpoint: MidpointEdge };
 const deleteKeys = ["Backspace", "Delete"];
+/** Pointer travel, in pixels, before pressing on a node counts as a drag. */
+const dragThreshold = 5;
+/** Width of the person panel over the canvas; keep in step with .graph-person-overlay. */
+const overlayWidth = 380;
 const arrow = {
   type: MarkerType.ArrowClosed,
   color: "#475569",
@@ -101,6 +106,11 @@ export function GraphView({
     graphs.find((candidate) => candidate.id === initialGraphId)?.id ?? graphs[0]?.id ?? null,
   );
   const [selection, setSelection] = useState<Selection>(noSelection);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const flowInstance = useRef<ReactFlowInstance<FlowNode, CanvasEdge> | null>(null);
+  // Where a drag started, and when one last moved a node, so the click that ends it is ignored.
+  const dragStart = useRef(new Map<string, { x: number; y: number }>());
+  const lastDragMoved = useRef(0);
   const [page, setPage] = useState<Page>("read");
   // Edits shown while their Sheet write and re-read run, so nothing flickers back.
   const [pendingMoves, trackMove] = usePending<{ x: number; y: number }>();
@@ -329,6 +339,30 @@ export function GraphView({
     setPage("read");
   }
 
+  /** Opens the panel for a clicked node, panning so the person panel doesn't cover it. */
+  function openNode(nodeElement: Element | null, node: FlowNode) {
+    // Only the one click that ends a moving drag is ignored.
+    const endsDrag = Date.now() - lastDragMoved.current < 400;
+    lastDragMoved.current = 0;
+    if (endsDrag) return;
+    setSelection({ kind: "node", id: node.id });
+    // Only the person panel sits over the canvas; the others take their own column.
+    if (node.data.kind !== "person") return;
+    const instance = flowInstance.current;
+    const stage = stageRef.current;
+    if (!instance || !stage || !nodeElement) return;
+    const box = nodeElement.getBoundingClientRect();
+    const area = stage.getBoundingClientRect();
+    const margin = 16;
+    const visibleRight = area.right - Math.min(overlayWidth, area.width) - margin;
+    if (box.right <= visibleRight) return;
+    // Pan left just enough, but never past the canvas's left edge.
+    const shift = Math.min(box.right - visibleRight, Math.max(0, box.left - area.left - margin));
+    if (shift <= 0) return;
+    const viewport = instance.getViewport();
+    void instance.setViewport({ ...viewport, x: viewport.x - shift }, { duration: 200 });
+  }
+
   function updateSelection(
     kind: "node" | "edge",
     changes: Array<NodeChange<FlowNode> | EdgeChange<CanvasEdge>>,
@@ -448,7 +482,7 @@ export function GraphView({
             </div>
           </header>
           <div className="graph-body">
-          <div className="graph-stage">
+          <div className="graph-stage" ref={stageRef}>
             <ReactFlow<FlowNode, CanvasEdge>
               key={graph.id}
               nodes={displayedNodes}
@@ -463,9 +497,22 @@ export function GraphView({
               deleteKeyCode={canEdit ? deleteKeys : null}
               nodesDraggable={canEdit}
               nodesConnectable={canEdit}
+              nodeDragThreshold={dragThreshold}
               fitView
+              onInit={(instance) => {
+                flowInstance.current = instance;
+              }}
+              // The panel opens on a real click only, never on press or drag.
+              onNodeClick={(event, node) =>
+                openNode((event.target as Element).closest(".react-flow__node"), node)
+              }
+              onNodeDragStart={(_, __, draggedNodes) => {
+                lastDragMoved.current = 0;
+                dragStart.current = new Map(
+                  draggedNodes.map((dragged) => [dragged.id, { ...dragged.position }]),
+                );
+              }}
               onNodesChange={(changes) => {
-                updateSelection("node", changes);
                 const positions = new Map<string, { x: number; y: number }>();
                 for (const change of changes) {
                   if (change.type === "position" && change.position) {
@@ -486,6 +533,14 @@ export function GraphView({
                 closePicker();
               }}
               onNodeDragStop={(_, __, draggedNodes) => {
+                const moved = draggedNodes.some((dragged) => {
+                  const start = dragStart.current.get(dragged.id);
+                  return (
+                    !start || start.x !== dragged.position.x || start.y !== dragged.position.y
+                  );
+                });
+                dragStart.current = new Map();
+                if (moved) lastDragMoved.current = Date.now();
                 if (!canEdit || graphId === null) return;
                 for (const dragged of draggedNodes) {
                   const { x, y } = dragged.position;

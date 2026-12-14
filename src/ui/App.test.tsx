@@ -25,6 +25,7 @@ interface AppMockFlowProps {
   edges?: Array<{ id: string }>;
   nodeTypes?: Record<string, ComponentType<Record<string, unknown>>>;
   nodesConnectable?: boolean;
+  onNodeClick?: (event: { target: EventTarget | null }, node: AppMockNode) => void;
 }
 
 const graphFlow = vi.hoisted(() => ({ props: null as AppMockFlowProps | null }));
@@ -43,14 +44,22 @@ vi.mock("@xyflow/react", async () => {
         (props.nodes ?? []).map((item) => {
           const Component = props.nodeTypes?.[item.type];
           if (!Component) return null;
-          return createElement(Component, {
-            key: item.id,
-            id: item.id,
-            type: item.type,
-            data: item.data,
-            selected: item.selected,
-            isConnectable: props.nodesConnectable !== false,
-          });
+          // Like React Flow, wrap each node and report a click on it through onNodeClick.
+          return createElement(
+            "div",
+            {
+              key: item.id,
+              className: "react-flow__node",
+              onClick: (event: { target: EventTarget | null }) => props.onNodeClick?.(event, item),
+            },
+            createElement(Component, {
+              id: item.id,
+              type: item.type,
+              data: item.data,
+              selected: item.selected,
+              isConnectable: props.nodesConnectable !== false,
+            }),
+          );
         }),
       );
     },
