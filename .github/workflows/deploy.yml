@@ -20,6 +20,8 @@ env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
   VITE_GOOGLE_API_KEY: ${{ vars.VITE_GOOGLE_API_KEY }}
   VITE_GOOGLE_APP_ID: ${{ vars.VITE_GOOGLE_APP_ID }}
+  # Optional: when set, the landing page offers the Drive template copy link.
+  VITE_JUNIPER_TEMPLATE_ID: ${{ vars.VITE_JUNIPER_TEMPLATE_ID }}
 
 jobs:
   deploy:

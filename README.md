@@ -27,9 +27,10 @@ Written by [haruska](https://github.com/haruska) as a demo for the [LaborLabUS W
 The public demo is built for <https://haruska.github.io/workplace-mapping-tool/>, so Vite's `base` is `/workplace-mapping-tool/`. Pushing to `main` or running the **Deploy to GitHub Pages** workflow deploys `dist/`.
 
 1. In the repository, open **Settings → Pages** and set **Source** to **GitHub Actions**.
-2. Open **Settings → Secrets and variables → Actions → Variables** and add `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_API_KEY`, and `VITE_GOOGLE_APP_ID`. These are public identifiers embedded in the site; use repository variables, not secrets.
-3. In the OAuth client, add `https://haruska.github.io` to **Authorized JavaScript origins**.
-4. On the Picker API key, add `https://haruska.github.io/*` to **Website restrictions** and keep `https://docs.google.com/*` for Google's Picker iframe.
+2. Open **Settings → Secrets and variables → Actions → Variables** and add `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_API_KEY`, and `VITE_GOOGLE_APP_ID`. These are public identifiers embedded in the site; use repository variables, not secrets. The build fails if any of the three is missing.
+3. Optionally add `VITE_JUNIPER_TEMPLATE_ID` (the master Sheet ID) to show the **Make a copy** link; if it is unset, the landing page offers the CSV fallback. Changing any of these variables requires rerunning the workflow, because Vite embeds them at build time.
+4. In the OAuth client, add `https://haruska.github.io` to **Authorized JavaScript origins**.
+5. On the Picker API key, add `https://haruska.github.io/*` to **Website restrictions** and keep `https://docs.google.com/*` for Google's Picker iframe.
 
 ### Run locally
 
