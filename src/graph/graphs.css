@@ -146,11 +146,7 @@
 
 @media (max-width: 900px) {
   .graphs-view {
-    height: auto;
-    min-height: 600px;
-  }
-
-  .graph-workspace {
+    height: calc(100dvh - 24px);
     min-height: 480px;
   }
 
@@ -158,9 +154,72 @@
     position: absolute;
     right: 0;
     bottom: 0;
+    z-index: 10;
     width: min(260px, 100%);
     max-height: 60%;
     border-top: 1px solid var(--border);
+  }
+}
+
+/* Phones: the canvas fills the space between the top bar and the tab bar. */
+@media (max-width: 720px) {
+  .graphs-view {
+    height: calc(100dvh - var(--topbar-h) - var(--tabbar-h) - env(safe-area-inset-top));
+    min-height: 360px;
+  }
+
+  .graph-toolbar {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .graph-toolbar h2 {
+    font-size: 20px;
+  }
+
+  .graph-actions {
+    gap: 8px;
+  }
+
+  .graph-actions select {
+    flex: 1 1 140px;
+    max-width: 100%;
+  }
+
+  /* Panels become bottom sheets so the graph stays visible above them. */
+  .graph-side-panel {
+    left: 0;
+    width: 100%;
+    max-height: 55%;
+    border-left: 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -6px 18px #173c3d1f;
+  }
+
+  .graph-person-overlay {
+    width: 100%;
+    border-left: 0;
+    box-shadow: none;
+  }
+
+  .graph-stage .react-flow__minimap {
+    display: none;
+  }
+
+  .graph-legend {
+    left: 8px;
+    bottom: 8px;
+    max-width: calc(100% - 16px);
+    font-size: 12px;
+  }
+
+  .graph-page h2,
+  .graph-empty h2 {
+    font-size: 24px;
+  }
+
+  .delete-graph {
+    margin-left: 0;
   }
 }
 
