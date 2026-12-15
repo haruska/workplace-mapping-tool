@@ -305,6 +305,15 @@ h3 {
   font-size: 11px;
 }
 
+/* Shown on phones only; on wider screens the menu is part of the sidebar. */
+.app-sidebar .menu-toggle {
+  display: none;
+}
+
+.sidebar-menu {
+  display: contents;
+}
+
 .view-nav {
   display: grid;
   gap: 6px;
@@ -522,6 +531,12 @@ h3 {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The hero is dark, so its text links are light. */
+.workbench-hero button.text-link,
+.workbench-hero button.text-link:hover:not(:disabled) {
+  color: #fff;
 }
 
 .roster-stats {
@@ -883,18 +898,6 @@ button.text-link:hover:not(:disabled) {
   margin-left: 6px;
 }
 
-@media (max-width: 900px) {
-  .workspace,
-  .workspace:has(.detail-panel) {
-    grid-template-columns: 172px minmax(0, 1fr);
-  }
-
-  .detail-panel {
-    grid-column: 1 / -1;
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
-}
 
 /* Graphs: layout lives in src/graph/graphs.css */
 .edge-settings h2 {
@@ -1349,4 +1352,268 @@ button.text-link:hover:not(:disabled) {
   border-color: var(--accent);
   background: #e7f4ea;
   font-weight: bold;
+}
+
+/* Tablets: a narrower sidebar, and the detail panel slides over the content. */
+@media (max-width: 900px) {
+  .workspace,
+  .workspace:has(.detail-panel) {
+    grid-template-columns: 172px minmax(0, 1fr);
+  }
+
+  .detail-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(420px, 100%);
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    box-shadow: -6px 0 18px #173c3d2e;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Phones: a top bar with a menu, views in a bottom tab bar, panels full screen. */
+@media (max-width: 720px) {
+  :root {
+    --topbar-h: 56px;
+    --tabbar-h: calc(58px + env(safe-area-inset-bottom));
+  }
+
+  .workspace,
+  .workspace:has(.detail-panel) {
+    display: block;
+    min-height: 100dvh;
+    padding-bottom: var(--tabbar-h);
+  }
+
+  .app-sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: 0 12px;
+    padding-top: env(safe-area-inset-top);
+    overflow: visible;
+  }
+
+  .brand {
+    min-height: var(--topbar-h);
+    margin: 0;
+  }
+
+  .brand > div {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .brand small {
+    display: none;
+  }
+
+  .brand h1 {
+    font-size: 16px;
+  }
+
+  .app-sidebar .menu-toggle {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    margin-right: -6px;
+    color: #fff;
+  }
+
+  .app-sidebar .menu-toggle,
+  .app-sidebar .menu-toggle:hover:not(:disabled) {
+    border: 0;
+    background: transparent;
+  }
+
+  .sidebar-menu {
+    display: none;
+  }
+
+  .menu-open .sidebar-menu {
+    display: block;
+    padding: 4px 0 16px;
+    border-top: 1px solid #2c5357;
+  }
+
+  .sidebar-actions {
+    gap: 4px;
+  }
+
+  .sidebar-actions .icon-link {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .sidebar-footer {
+    padding-top: 8px;
+  }
+
+  .view-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: 0;
+    height: var(--tabbar-h);
+    margin: 0;
+    padding: 4px 4px env(safe-area-inset-bottom);
+    background: var(--ink);
+    box-shadow: 0 -4px 14px #0f283026;
+  }
+
+  .view-nav button,
+  .app-sidebar .view-nav button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    width: auto;
+    height: 50px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: 8px;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .view-nav button svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .workspace-main {
+    overflow: visible;
+  }
+
+  .detail-panel {
+    width: 100%;
+    border-left: 0;
+    box-shadow: none;
+  }
+
+  .banner {
+    flex-wrap: wrap;
+  }
+
+  .needs-attention {
+    margin: 12px;
+  }
+
+  .workbench-hero {
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+
+  .roster-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .roster-stats > div {
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px;
+    font-size: 13px;
+  }
+
+  .roster-stats strong {
+    font-size: 22px;
+  }
+
+  .roster-tools input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .roster-table th,
+  .roster-table td {
+    padding: 8px 10px;
+  }
+
+  /* The name column stays put while the rest of the table scrolls sideways. */
+  .roster-table th:first-child,
+  .roster-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 140px;
+    max-width: 55vw;
+    background: var(--paper);
+    box-shadow: 1px 0 0 #e1e9e3;
+  }
+
+  .roster-table td:first-child small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .roster-table th:first-child {
+    background: #e5efe7;
+  }
+
+  .person-values div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .fields-page {
+    padding: 14px;
+  }
+
+  .group-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .connect-columns,
+  .mapping-table,
+  .group-members {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .confirm button + button,
+  .duplicate button + button {
+    margin: 6px 0 0 6px;
+  }
+}
+
+/* Touch screens: bigger targets, and text inputs large enough that iOS doesn't zoom. */
+@media (pointer: coarse) {
+  button {
+    min-height: 40px;
+  }
+
+  .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .log-edit {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+
+  button.text-link,
+  .roster-person {
+    min-height: 0;
+  }
+
+  .chip {
+    padding: 8px 12px;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }

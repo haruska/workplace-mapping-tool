@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, Link, LogOut, Network, Upload, Users, UsersRound, X, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Link, LogOut, Menu, Network, Upload, Users, UsersRound, X, type LucideIcon } from "lucide-react";
 import { GoogleApiError, type GoogleApi } from "../google/api";
 import { GraphView } from "../graph/GraphView";
 import { createAuth, ReauthRequiredError, type Auth, type AuthState } from "../google/auth";
@@ -341,6 +341,8 @@ function WorkspaceScreen({
   }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>();
+  /** On narrow screens the sidebar actions fold behind a menu button. */
+  const [menuOpen, setMenuOpen] = useState(false);
   /** A short success message shown on People after an import. */
   const [flash, setFlash] = useState<string>();
   /** The graph that imported connections went into, opened on the Graphs page. */
@@ -548,13 +550,23 @@ function WorkspaceScreen({
 
   return (
     <div className="workspace">
-      <aside className="app-sidebar">
+      <aside className={menuOpen ? "app-sidebar menu-open" : "app-sidebar"}>
         <div className="brand">
           <span aria-hidden="true">WM</span>
           <div>
             <h1>Workplace Mapping</h1>
             <small>Stored in your Google Sheet</small>
           </div>
+          <button
+            type="button"
+            className="icon-button menu-toggle"
+            aria-label="Menu"
+            aria-expanded={menuOpen}
+            aria-controls="sidebar-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+          </button>
         </div>
         <nav className="view-nav" aria-label="Views">
           {VIEWS.map(([id, label]) => (
@@ -566,6 +578,7 @@ function WorkspaceScreen({
                 showView(id);
                 setSelectedId(null);
                 setOpenGroup(undefined);
+                setMenuOpen(false);
               }}
             >
               <ViewIcon view={id} />
@@ -573,6 +586,7 @@ function WorkspaceScreen({
             </button>
           ))}
         </nav>
+        <div className="sidebar-menu" id="sidebar-menu">
         <div className="sidebar-actions">
           <button type="button" className="icon-link" onClick={onSwitchSheet}>
             <ArrowLeftRight size={16} aria-hidden="true" />
@@ -598,6 +612,7 @@ function WorkspaceScreen({
             GitHub
           </a>
         </footer>
+        </div>
       </aside>
       <main className="workspace-main">
         {(state.saving === "saving" || state.saving === "saved") && (
